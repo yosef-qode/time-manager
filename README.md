@@ -27,8 +27,9 @@ Discord               ██████░░░░  closed at limit · relaunc
 
 ## Install & quick start
 
-**Portable app (recommended):** grab `TimeManager-v<version>-windows-portable.zip`,
-unzip anywhere, run **`TimeManagerTray.exe`**. Full instructions — installer,
+**Portable app (recommended):** no prebuilt releases are published yet, so
+build the portable zip yourself with **`build.bat`** (see "Want the actual
+`.exe` files?" below), unzip anywhere, run **`TimeManagerTray.exe`**. Full instructions — installer,
 update, uninstall, troubleshooting — in **[docs/PACKAGING.md](docs/PACKAGING.md)**.
 
 **From source (development):** double-click **`setup.bat`** — it finds Python,
