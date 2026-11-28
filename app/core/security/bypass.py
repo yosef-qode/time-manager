@@ -34,8 +34,10 @@ from app.database.db import Database
 
 log = logging.getLogger(__name__)
 
-#: Browsers the extension supports (Phase 4 decision: Chrome + Edge first).
-SUPPORTED_BROWSER_EXES = ("chrome.exe", "msedge.exe")
+#: Browsers the extension supports (Chrome, Edge, Brave). Brave is a
+#: Chromium browser, so the Chrome extension installs in it unchanged; the
+#: process name is the only difference.
+SUPPORTED_BROWSER_EXES = ("chrome.exe", "msedge.exe", "brave.exe")
 
 
 @dataclass(frozen=True)
