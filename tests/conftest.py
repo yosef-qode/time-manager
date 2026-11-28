@@ -158,11 +158,32 @@ def isolated_profile(tmp_path, monkeypatch):
 
 @pytest.fixture(scope="session")
 def qapp():
-    """The one QApplication for this test session (skips if Qt is absent)."""
+    """The one QApplication for this test session (skips if Qt is absent).
+
+    Tears the app down deterministically at session end: closing windows and
+    flushing the event queue before the interpreter starts garbage-collecting
+    Qt wrappers avoids the classic PySide6 shutdown crash ("QObject: shared
+    QObject was deleted directly"), which used to kill the process after the
+    last test and turn green CI runs red.
+    """
     pytest.importorskip("PySide6", reason="PySide6 is optional (GUI extra)")
     from app.ui.qt.app import create_app
 
-    return create_app([])
+    app = create_app([])
+    yield app
+    # Close windows, then force the Python wrappers of dead Qt objects to be
+    # collected *before* the interpreter shuts down: at exit time shiboken
+    # would otherwise reap them in an arbitrary order and abort with
+    # "QObject: shared QObject was deleted directly".
+    app.closeAllWindows()
+    app.quit()
+    app.sendPostedEvents()
+    app.processEvents()
+    import gc
+
+    gc.collect()
+    app.sendPostedEvents()
+    app.processEvents()
 
 @pytest.fixture
 def foreign_pid() -> int:
