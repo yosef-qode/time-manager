@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Test/tooling caches
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# PyInstaller output
+build/
+dist/
+
+# Local config and logs (the app stores its real profile under the OS config dir)
+*.log
+local.properties
+
+# OS noise
+.DS_Store
+Thumbs.db
