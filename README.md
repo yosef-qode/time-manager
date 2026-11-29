@@ -108,6 +108,43 @@ python -m app.main --show-extension-path    # where the extension lives
 | `--detector-selftest` | 21-step proof that a match is never interrupted (4 games) |
 | `--gui-shot` | Render the dashboard screenshots from the shipping code |
 
+## Ready-made schedules (import)
+
+Writing the same weekly timetable into every rule by hand is busywork. Both
+the dashboard (**Import schedule…**) and the rule editor (**Import from
+file…**) read a schedule from a JSON or CSV file, so the timetable is written
+once and applied to one rule or to many.
+
+CSV, one row per window (`rule` may be `*` for every rule):
+
+```csv
+rule,day,start,end
+Instagram,MON,08:00,12:00
+Instagram,MON,16:00,18:00
+YouTube,WED,18:00,22:00
+```
+
+JSON, one entry per rule:
+
+```json
+{"version": 1,
+ "rules": {
+   "Instagram": {"days": ["MON", "WED"], "windows": [["08:00", "12:00"]]},
+   "YouTube":   {"days": "EVERYDAY", "windows": []}
+ }}
+```
+
+- **Days**: `MON`..`SUN`, `WEEKDAYS`, `WEEKENDS`, `EVERYDAY`, a comma list
+  (`MON,WED,FRI`), or the Arabic day names.
+- **Times**: 24-hour `HH:MM`. Leave both empty for the whole day; a window may
+  cross midnight (`22:00`–`02:00`). A rule can have several windows a day.
+- **Rule names** match case-insensitively against the rule name, then its
+  target, domain or executable, so `discord.exe` and `Discord` both find the
+  Discord rule. Names that match nothing are listed and skipped.
+- The file is parsed by the same code the engine runs, and the whole file is
+  validated before anything is written: a typo names the row instead of
+  half-applying a timetable.
+
 ## Games: the fail-safe detector design
 
 Games are tracked like any app, but a limit that lands **mid-match** must not
