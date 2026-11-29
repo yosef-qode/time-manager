@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
+import os
 
 from PySide6.QtCore import QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
+    QFileDialog,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -22,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from app import __version__
 from app.core.pause import MAX_PAUSE_MINUTES
+from app.core.scheduling.schedule_import import parse_schedule_document, plan_import
 from app.i18n import tr
 from app.service import AgentService
 from app.ui import viewmodel
@@ -115,6 +118,12 @@ class MainWindow(QMainWindow):
         self.new_rule_button = QPushButton(tr("mw.new_rule"))
         self.new_rule_button.clicked.connect(self._new_rule)
         header.addWidget(self.new_rule_button)
+
+        # Write the weekly timetable once in a file, apply it to many rules.
+        self.import_button = QPushButton(tr("mw.import_schedule"))
+        self.import_button.setObjectName("Ghost")
+        self.import_button.clicked.connect(self._import_schedule)
+        header.addWidget(self.import_button)
 
         # Language switch, right in the header: the button shows the language
         # you would switch *to*, so one click always does what it says.
@@ -252,6 +261,7 @@ class MainWindow(QMainWindow):
         )
         self.resume_action.setText(tr("mw.resume"))
         self.new_rule_button.setText(tr("mw.new_rule"))
+        self.import_button.setText(tr("mw.import_schedule"))
         self.guide_button.setText(tr("mw.guide"))
         self.settings_button.setText(tr("mw.settings"))
         self.rules_title.setText(tr("mw.rules_title"))
@@ -421,6 +431,51 @@ class MainWindow(QMainWindow):
         if dialog.exec():
             self.service.save_rule(dialog.rule())
             self.refresh()
+
+    def _import_schedule(self) -> None:
+        """Apply a schedule file (JSON or CSV) to the rules it names."""
+        path, _ = QFileDialog.getOpenFileName(
+            self, tr("mw.import_schedule"), "", tr("import.filter")
+        )
+        if not path:
+            return
+        try:
+            with open(path, encoding="utf-8-sig") as handle:
+                text = handle.read()
+            schedules = parse_schedule_document(text, os.path.basename(path))
+            plan = plan_import(self.service.list_rules(), schedules)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, tr("mw.import_schedule"), str(exc))
+            return
+
+        if not plan.applied:
+            QMessageBox.information(
+                self, tr("mw.import_schedule"),
+                tr("import.none_matched", names=", ".join(plan.unmatched) or "-"),
+            )
+            return
+
+        details = "\n".join(
+            f"• {rule.name}: {viewmodel.schedule_text(schedule)}"
+            for rule, schedule in plan.applied
+        )
+        body = tr("import.confirm_body", count=plan.count) + "\n\n" + details
+        if plan.unmatched:
+            body += "\n\n" + tr("import.unmatched", names=", ".join(plan.unmatched))
+        answer = QMessageBox.question(
+            self, tr("mw.import_schedule"), body,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        for rule, schedule in plan.applied:
+            rule.schedule = schedule
+            self.service.save_rule(rule)
+        self.refresh()
+        QMessageBox.information(
+            self, tr("mw.import_schedule"), tr("import.done", count=plan.count)
+        )
 
     def _toggle_rule(self, rule_id: int, enable: bool) -> None:
         self.service.set_rule_enabled(rule_id, enable)
