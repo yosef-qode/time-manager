@@ -32,6 +32,11 @@ from PySide6.QtWidgets import (
 )
 
 from app.core.rules.models import Rule
+from app.core.scheduling.schedule_import import (
+    ALL_RULES,
+    ScheduleImportError,
+    parse_schedule_document,
+)
 from app.core.types import Action, Mode, RuleType
 from app.i18n import tr
 from app.ui.qt.theme import PALETTE
@@ -213,20 +218,31 @@ class RuleDialog(QDialog):
             custom_row.addWidget(box)
         form3.addRow("", self.custom_days)
 
-        window_row = QHBoxLayout()
-        self.start_time = QTimeEdit(QTime(18, 0))
-        self.start_time.setDisplayFormat("HH:mm")
-        self.end_time = QTimeEdit(QTime(22, 0))
-        self.end_time.setDisplayFormat("HH:mm")
+        # A schedule can hold several windows in one day (08:00-10:00 and
+        # 16:00-18:00): a study timetable is rarely one block. The editor used
+        # to expose only the first window, so a rule with more than one would
+        # have lost the rest on save.
         self.window_enabled = QCheckBox(tr("re.only_between"))
-        window_row.addWidget(self.window_enabled)
-        window_row.addWidget(self.start_time)
-        window_row.addWidget(QLabel(tr("fmt.and")))
-        window_row.addWidget(self.end_time)
-        window_row.addStretch(1)
-        window_holder = QWidget()
-        window_holder.setLayout(window_row)
-        form3.addRow("", window_holder)
+        self.window_enabled.toggled.connect(self._schedule_toggled)
+        form3.addRow("", self.window_enabled)
+
+        self.windows_holder = QWidget()
+        self.windows_layout = QVBoxLayout(self.windows_holder)
+        self.windows_layout.setContentsMargins(0, 0, 0, 0)
+        self.windows_layout.setSpacing(4)
+        self.window_rows: list[tuple[QWidget, QTimeEdit, QTimeEdit]] = []
+        form3.addRow("", self.windows_holder)
+
+        self.add_window_button = QPushButton(tr("re.add_window"))
+        self.add_window_button.setObjectName("Ghost")
+        self.add_window_button.clicked.connect(lambda: self._add_window_row())
+        form3.addRow("", self.add_window_button)
+
+        # Write the timetable once in a file instead of clicking every rule.
+        self.import_button = QPushButton(tr("re.import_schedule"))
+        self.import_button.setObjectName("Ghost")
+        self.import_button.clicked.connect(self._import_schedule)
+        form3.addRow("", self.import_button)
         form_column.addWidget(schedule_box)
 
         self.error = QLabel()
@@ -249,6 +265,7 @@ class RuleDialog(QDialog):
         self.resize(min(620, available.width() - 32),
                     min(760, available.height() - 64))
 
+        self._add_window_row()  # one row ready for a window, empty of meaning until ticked
         if rule:
             self._load(rule)
         self._type_changed()
@@ -291,10 +308,12 @@ class RuleDialog(QDialog):
                     if token in self.day_boxes:
                         self.day_boxes[token].setChecked(True)
             if rule.schedule.windows:
-                start, end = rule.schedule.windows[0]
                 self.window_enabled.setChecked(True)
-                self.start_time.setTime(QTime(start.hour, start.minute))
-                self.end_time.setTime(QTime(end.hour, end.minute))
+                self._clear_windows()
+                for start, end in rule.schedule.windows:
+                    self._add_window_row(
+                        QTime(start.hour, start.minute), QTime(end.hour, end.minute)
+                    )
         self._schedule_toggled()
 
     def _game_preset_chosen(self, index: int) -> None:
@@ -356,10 +375,56 @@ class RuleDialog(QDialog):
 
     def _schedule_toggled(self) -> None:
         enabled = not self.always.isChecked()
-        for widget in (self.days_combo, self.window_enabled, self.start_time,
-                       self.end_time, self.custom_days):
+        for widget in (self.days_combo, self.window_enabled, self.custom_days,
+                       self.windows_holder, self.add_window_button):
             widget.setEnabled(enabled)
         self.custom_days.setVisible(enabled and self.days_combo.currentData() == "CUSTOM")
+        windows_visible = enabled and self.window_enabled.isChecked()
+        self.windows_holder.setVisible(windows_visible)
+        self.add_window_button.setVisible(windows_visible)
+
+    # ------------------------------------------------------------- windows
+    def _add_window_row(self, start: QTime | None = None,
+                        end: QTime | None = None) -> None:
+        """One editable "from - to" row (a schedule can have several)."""
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        start_edit = QTimeEdit(start or QTime(18, 0))
+        end_edit = QTimeEdit(end or QTime(22, 0))
+        for edit in (start_edit, end_edit):
+            edit.setDisplayFormat("HH:mm")
+        remove = QPushButton("×")
+        remove.setObjectName("Ghost")
+        remove.setFixedWidth(28)
+        remove.setToolTip(tr("re.remove_window"))
+        layout.addWidget(start_edit)
+        layout.addWidget(QLabel(tr("fmt.and")))
+        layout.addWidget(end_edit)
+        layout.addWidget(remove)
+        layout.addStretch(1)
+        self.windows_layout.addWidget(row)
+        self.window_rows.append((row, start_edit, end_edit))
+        remove.clicked.connect(lambda: self._remove_window_row(row))
+
+    def _remove_window_row(self, row: QWidget) -> None:
+        self.window_rows = [entry for entry in self.window_rows if entry[0] is not row]
+        self.windows_layout.removeWidget(row)
+        row.setParent(None)
+        row.deleteLater()
+
+    def _clear_windows(self) -> None:
+        for row, _, _ in list(self.window_rows):
+            self._remove_window_row(row)
+
+    def _window_values(self) -> list[list[str]]:
+        values: list[list[str]] = []
+        for _, start_edit, end_edit in self.window_rows:
+            start, end = start_edit.time(), end_edit.time()
+            if start == end:
+                raise ValueError(tr("re.err_window_order"))
+            values.append([start.toString("HH:mm"), end.toString("HH:mm")])
+        return values
 
     def _browse(self) -> None:
         start = os.environ.get("WINDIR", "") or os.path.expanduser("~")
@@ -386,22 +451,91 @@ class RuleDialog(QDialog):
     def _schedule_payload(self) -> dict | None:
         if self.always.isChecked():
             return None
-        days_choice = self.days_combo.currentText()
-        if days_choice == "Custom…":
-            days = ",".join(t for t, box in self.day_boxes.items() if box.isChecked())
+        # The combo stores its token as item data; reading `currentText()` here
+        # compared translated labels (and indexed the tuple by a string), so
+        # saving any rule with a schedule raised instead of saving.
+        token = self.days_combo.currentData()
+        if token == "CUSTOM":
+            days = [t for t, box in self.day_boxes.items() if box.isChecked()]
             if not days:
-                raise ValueError("Pick at least one day.")
+                raise ValueError(tr("re.err_need_day"))
         else:
-            days = DAY_CHOICES[days_choice]
+            days = token
         payload: dict = {"days": days}
         if self.window_enabled.isChecked():
-            if self.start_time.time() == self.end_time.time():
-                raise ValueError(tr("re.err_window_order"))
-            payload["windows"] = [[
-                self.start_time.time().toString("HH:mm"),
-                self.end_time.time().toString("HH:mm"),
-            ]]
+            windows = self._window_values()
+            if windows:
+                payload["windows"] = windows
         return payload
+
+    # -------------------------------------------------------------- import
+    def _import_schedule(self) -> None:
+        """Load a schedule file into this form (nothing is saved yet)."""
+        path, _ = QFileDialog.getOpenFileName(
+            self, tr("re.import_title"), "", tr("import.filter")
+        )
+        if not path:
+            return
+        try:
+            with open(path, encoding="utf-8-sig") as handle:
+                text = handle.read()
+            schedules = parse_schedule_document(text, os.path.basename(path))
+            schedule = self._pick_schedule(schedules)
+        except (OSError, ValueError) as exc:
+            self._show_error(str(exc))
+            return
+        self._apply_schedule(schedule)
+        self.error.setVisible(False)
+
+    def _pick_schedule(self, schedules):
+        """Choose the entry this rule should get out of the file."""
+        if ALL_RULES in schedules:
+            return schedules[ALL_RULES]
+        if len(schedules) == 1:
+            return next(iter(schedules.values()))
+        current = self.name.text().strip().lower()
+        for key, schedule in schedules.items():
+            if current and key.strip().lower() == current:
+                return schedule
+        raise ScheduleImportError(
+            tr("re.import_multiple", names=", ".join(schedules))
+        )
+
+    def _apply_schedule(self, schedule) -> None:
+        """Show a parsed schedule in the form's controls."""
+        self.always.setChecked(schedule is None)
+        self._clear_windows()
+        if schedule is None:
+            self.window_enabled.setChecked(False)
+            self._add_window_row()
+            self._schedule_toggled()
+            return
+        days = schedule.days
+        if days is None or len(days) == 7:
+            token = "EVERYDAY"
+        elif days == frozenset({"MON", "TUE", "WED", "THU", "FRI"}):
+            token = "WEEKDAYS"
+        elif days == frozenset({"SAT", "SUN"}):
+            token = "WEEKENDS"
+        else:
+            token = "CUSTOM"
+        for day_token, box in self.day_boxes.items():
+            box.setChecked(days is not None and day_token in days)
+        self._select_days(token)
+        if schedule.windows:
+            self.window_enabled.setChecked(True)
+            for start, end in schedule.windows:
+                self._add_window_row(
+                    QTime(start.hour, start.minute), QTime(end.hour, end.minute)
+                )
+        else:
+            self.window_enabled.setChecked(False)
+            self._add_window_row()
+        self._schedule_toggled()
+
+    def _show_error(self, message: str) -> None:
+        self.error.setText(message)
+        self.error.setVisible(True)
 
     def rule(self) -> Rule:
         """Build the Rule from the form (raises ValueError when invalid)."""
