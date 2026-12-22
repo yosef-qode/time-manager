@@ -37,6 +37,8 @@ from app.service import AgentService
 
 log = logging.getLogger(__name__)
 from app.ui.qt.appearance import appearance_manager, apply_theme_for, theme_choices
+from app.ui.qt.confirm import (ASK_RULE_KEY, ASK_SCHEDULE_KEY, set_asking,
+                               should_ask)
 from app.ui.qt.language import (apply_language_for, language_choices,
                                 language_manager)
 from app.ui.qt.fonts import available as fonts_available
@@ -401,6 +403,25 @@ class SettingsDialog(QDialog):
         protect_form.addRow("", self.protect_hint)
         self._form_column.addWidget(self.protect_box)
 
+        # ---------------------------------------------------------- confirmations
+        # Deleting has no undo, so asking is the default. Both switches live
+        # here so the question can come back without editing a file.
+        self.confirm_box = QGroupBox()
+        confirm_form = _form(self.confirm_box)
+        self.confirm_rule = QCheckBox()
+        self.confirm_rule.setChecked(should_ask(service.db, ASK_RULE_KEY))
+        self.confirm_rule.toggled.connect(
+            lambda on: set_asking(service.db, ASK_RULE_KEY, on))
+        confirm_form.addRow("", self.confirm_rule)
+        self.confirm_schedule = QCheckBox()
+        self.confirm_schedule.setChecked(should_ask(service.db, ASK_SCHEDULE_KEY))
+        self.confirm_schedule.toggled.connect(
+            lambda on: set_asking(service.db, ASK_SCHEDULE_KEY, on))
+        confirm_form.addRow("", self.confirm_schedule)
+        self.confirm_hint = _hint(tr("set.confirm_hint"))
+        confirm_form.addRow("", self.confirm_hint)
+        self._form_column.addWidget(self.confirm_box)
+
         # --------------------------------------------------------------- updates
         # The bar at the top of the window only appears when something is
         # newer, so a check that found nothing looked exactly like a check that
@@ -558,6 +579,11 @@ class SettingsDialog(QDialog):
         if not self.service.watchdog.available:
             hint += tr("set.protect_hint_nonwindows")
         self.protect_hint.setText(hint)
+
+        self.confirm_box.setTitle(tr("set.group_confirm"))
+        self.confirm_rule.setText(tr("set.confirm_rule_delete"))
+        self.confirm_schedule.setText(tr("set.confirm_schedule_delete"))
+        self.confirm_hint.setText(tr("set.confirm_hint"))
 
         self.updates_box.setTitle(tr("set.group_updates"))
         self._check_label.setText(tr("set.update_check_label"))

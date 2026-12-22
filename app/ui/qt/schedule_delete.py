@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QLabel, QVBoxLayout,
                                QWidget)
 
 from app.i18n import tr
+from app.ui.qt.confirm import DontAskBox
 from app.ui.viewmodel import session_day_label
 
 __all__ = ["DeletionFacts", "deletion_facts", "statement", "DeleteScheduleDialog"]
@@ -149,6 +150,12 @@ class DeleteScheduleDialog(QDialog):
         body.setWordWrap(True)
         layout.addWidget(body)
 
+        # The same sentence every time is noise once he knows what it says, so
+        # the dialog offers to stop asking. What it told him is not lost: the
+        # plans list says the same thing after the fact (see manage_plans).
+        self.dont_ask = DontAskBox(self)
+        layout.addWidget(self.dont_ask)
+
         buttons = QDialogButtonBox()
         self.delete_button = buttons.addButton(
             tr("study.delete_schedule_confirm"), QDialogButtonBox.ButtonRole.DestructiveRole)
@@ -162,3 +169,7 @@ class DeleteScheduleDialog(QDialog):
         # The safe answer is the default: Enter must not delete a plan.
         self.cancel_button.setDefault(True)
         self.delete_button.setAutoDefault(False)
+
+    def wants_silence(self) -> bool:
+        """Did he ask for this question to stop coming back?"""
+        return bool(self.dont_ask.isChecked())

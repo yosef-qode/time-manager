@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFrame, QHBoxLayout,
                                QWidget)
 
 from app.i18n import tr
+from app.ui.qt.confirm import ASK_SCHEDULE_KEY, set_asking, should_ask
 from app.ui.qt.schedule_delete import (DeleteScheduleDialog, deletion_facts,
                                        statement)
 from app.ui.qt.session_editor import BookPicker
@@ -142,6 +143,15 @@ class ManagePlansDialog(QDialog):
         self.empty_label.setWordWrap(True)
         layout.addWidget(self.empty_label)
 
+        # When the confirmation is switched off, the dialog's own words are
+        # shown here after the delete instead of being dropped: the plan is
+        # gone, but what went and what stayed is still on screen.
+        self.notice_label = QLabel("")
+        self.notice_label.setObjectName("Hint")
+        self.notice_label.setWordWrap(True)
+        self.notice_label.setVisible(False)
+        layout.addWidget(self.notice_label)
+
         buttons = QDialogButtonBox()
         self.close_button = buttons.addButton(QDialogButtonBox.StandardButton.Close)
         self.close_button.setText(tr("plans.close"))
@@ -200,12 +210,25 @@ class ManagePlansDialog(QDialog):
         if schedule is None:
             return
         facts = deletion_facts(self._service.db, schedule, today=self._today)
-        dialog = DeleteScheduleDialog(facts, parent=self)
-        try:
-            if dialog.exec() != QDialog.DialogCode.Accepted:
-                return
-        finally:
-            dialog.close()
+        db = self._service.db
+        if should_ask(db, ASK_SCHEDULE_KEY):
+            dialog = DeleteScheduleDialog(facts, parent=self)
+            try:
+                if dialog.exec() != QDialog.DialogCode.Accepted:
+                    return
+                silence = dialog.wants_silence()
+            finally:
+                dialog.close()
+            if silence:
+                set_asking(db, ASK_SCHEDULE_KEY, False)
+            self.notice_label.setVisible(False)
+        else:
+            # No question, but not a silent disappearance: the same statement
+            # the dialog would have shown stays in the list afterwards.
+            name = facts.name or facts.subject
+            self.notice_label.setText(
+                tr("plans.deleted_notice", name=name) + "\n\n" + statement(facts))
+            self.notice_label.setVisible(True)
         self._service.delete_study_schedule(schedule_id)
         self.reload()
         self.changed.emit()

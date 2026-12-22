@@ -471,6 +471,14 @@ QComboBox QAbstractItemView {{
 }}
 QCheckBox, QRadioButton {{ spacing: 7px; }}
 QCheckBox::indicator, QRadioButton::indicator {{ width: 15px; height: 15px; }}
+/* An unticked box drew in the platform's own near-invisible colour on this
+   dark surface: the label floated with no box beside it, so nothing said
+   "tick me". Give the empty state the same border and fill as a text field;
+   the ticked state keeps the platform's mark, which already reads. */
+QCheckBox::indicator:unchecked, QRadioButton::indicator:unchecked {{
+    background: {t.input_bg}; border: {border}px solid {t.line};
+    border-radius: 4px;
+}}
 QGroupBox {{
     border: {border}px solid {t.line}; border-radius: {card}px; margin-top: 14px;
     padding: 12px 10px 10px;

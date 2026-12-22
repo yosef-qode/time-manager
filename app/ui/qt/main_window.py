@@ -50,6 +50,7 @@ from app.core.study.activity import StudyActivityProbe
 from app.core.study.library import LibraryError
 from app.core.study.progress import resolve_session_file
 from app.ui.qt.rule_editor import RuleDialog
+from app.ui.qt import confirm
 from app.ui.qt.settings_dialog import SettingsDialog
 from app.ui.qt.extension_help import ExtensionHelpDialog
 from app.ui.qt.tour import DEFAULT_STEPS, TourOverlay
@@ -1391,15 +1392,14 @@ class MainWindow(QMainWindow):
         rule = next((r for r in self.service.db.list_rules() if r.id == rule_id), None)
         if rule is None:
             return
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Question)
-        box.setText(tr("card.delete_confirm", target=rule.target or rule.name))
-        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
-        box.setDefaultButton(QMessageBox.No)
-        box.button(QMessageBox.Yes).setText(tr("dlg.delete"))
-        box.button(QMessageBox.No).setText(tr("dlg.cancel"))
-        if box.exec() != QMessageBox.Yes:
-            return
+        db = self.service.db
+        if confirm.should_ask(db, confirm.ASK_RULE_KEY):
+            accepted, silence = confirm.ask_rule_delete(self, rule.target or rule.name)
+            if not accepted:
+                return
+            if silence:
+                # He said once is enough; Settings can turn the question back on.
+                confirm.set_asking(db, confirm.ASK_RULE_KEY, False)
         self.service.delete_rule(rule_id)
         self.statusBar().showMessage(tr("card.deleted"), 4000)
         self.refresh()
