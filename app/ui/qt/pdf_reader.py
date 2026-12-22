@@ -7,24 +7,67 @@ he is on, so it reports that page back to the database as he moves.
 Focus signals come from here too: whether the window is visible and active and
 when he last touched it. The reader publishes only those facts, never the text
 of the document, which is the same promise the old study build made.
+
+What the window does, like Microsoft Edge's reader:
+
+* a continuous vertical scroll of every page, fit to the window width by default;
+* zoom in / out / reset, with the chosen percentage remembered per file;
+* in-document text search with next / previous and a live match count;
+* a page-thumbnail side panel to jump around quickly;
+* text selection with copy, correct for right-to-left (Arabic) text;
+* a page-number read-out with a jump-to-page box.
+
+The contract that must not break: the class is ``StudyPdfWindow``, its
+constructor is ``(session, path, db, *, probe=None, parent=None)``, it emits a
+``closed`` signal, and it exposes ``set_remaining(int)`` and ``current_page()``.
+``cmd_reader_selftest`` (``app/main.py``) builds it with a *NoStore double and
+runs it on the frozen exe during the Windows build: change the signature and
+the build breaks.
 """
 
 from __future__ import annotations
 
 import logging
-import os
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QTimer, Qt, Signal
-from PySide6.QtPdf import QPdfDocument
+from PySide6.QtCore import QEvent, QPointF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QImage, QMouseEvent, QPixmap
+from PySide6.QtPdf import QPdfDocument, QPdfSearchModel
 from PySide6.QtPdfWidgets import QPdfView
-from PySide6.QtWidgets import QLabel, QMainWindow, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QMainWindow,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
 
 from app.core.study.progress import opening_page
 from app.i18n import tr
+from app.ui.qt.pdf_reader_geometry import (
+    map_content_to_page,
+    wrap_index,
+    zoom_after_step,
+)
 from app.ui.viewmodel import format_duration
 
 log = logging.getLogger(__name__)
+
+#: Width of a rendered page thumbnail, in device-independent pixels. A layout
+#: size, not a colour: the panel itself inherits the theme via object names.
+THUMB_W = 160
+#: How much each zoom step multiplies the current factor by.
+_ZOOM_STEP_IN = 1.25
+_ZOOM_STEP_OUT = 0.8
+#: Bounds on the custom zoom factor (0.2 = 20%, 6 = 600%).
+_ZOOM_MIN = 0.2
+_ZOOM_MAX = 6.0
+#: The settings key that stores one zoom percentage per resolved file path.
+_ZOOM_SETTING = "reader_zoom_by_path"
 
 
 class StudyPdfWindow(QMainWindow):
@@ -35,52 +78,181 @@ class StudyPdfWindow(QMainWindow):
     def __init__(self, session, path: str, db, *, probe=None, parent=None) -> None:
         super().__init__(parent, Qt.WindowType.Window)
         self.session = session
+        # The reading position is keyed on the *resolved* library path, never on
+        # the plan's filename, so the same file always resumes at the same page.
         self.path = str(Path(path).resolve())
         self._db = db
         self._probe = probe
         self._last_interaction: float | None = None
         self._page_saved = 0
+        self._closing = False
+        # Selection anchor/end, in viewport *content* coordinates (px, top-left).
+        self._sel_start: QPointF | None = None
+        self._sel_end: QPointF | None = None
+        # Search state.
+        self._search_text = ""
+        self._search_index = 0
+        # Zoom mapping references, kept in sync on every zoom change so the
+        # copy-to-clipboard path can translate mouse positions to page points.
+        self._fit_scale: float | None = None
+        self._fit_zoom: float | None = None
 
         self.setWindowTitle(f"{session.subject} · {session.name}")
         self.resize(980, 760)
 
-        central = QWidget()
-        layout = QVBoxLayout(central)
-        layout.setContentsMargins(10, 8, 10, 8)
-        layout.setSpacing(6)
-        self.status_label = QLabel("")
-        self.status_label.setObjectName("CardSub")
-        layout.addWidget(self.status_label)
-
+        # ---- the PDF engine (built before the layout that hosts it) ---------
         self.view = QPdfView()
+        # Continuous vertical scroll, like Edge's reading mode.
+        self.view.setPageMode(QPdfView.PageMode.MultiPage)
+        # Fit the page width to the window by default.
+        self.view.setZoomMode(QPdfView.ZoomMode.FitToWidth)
         self.document = QPdfDocument(self)
         self.view.setDocument(self.document)
-        layout.addWidget(self.view, 1)
-        self.setCentralWidget(central)
-
-        page = opening_page(session, db.get_study_page(self.path))
+        # The path we were given is the PDF to open; load it now so the window
+        # owns a ready document (the self-test checks document.pageCount()).
         self.document.load(self.path)
+
+        self.search_model = QPdfSearchModel(self)
+        self.search_model.setDocument(self.document)
+        self.view.setSearchModel(self.search_model)
+
+        # Jump to where he stopped (1-based from the DB, 0-based for Qt).
+        page = opening_page(session, db.get_study_page(self.path))
         self._jump(page)
         self._page_saved = page
 
         navigator = self.view.pageNavigator()
         navigator.currentPageChanged.connect(self._page_changed)
 
+        self.view.zoomFactorChanged.connect(self._on_zoom_factor_changed)
+        self.view.currentSearchResultIndexChanged.connect(self._on_result_index_changed)
+        self.search_model.countChanged.connect(self._update_match_count)
+        self.document.statusChanged.connect(self._on_doc_status)
+
         for watched in (self.view, self.view.viewport()):
             watched.installEventFilter(self)
+
+        central = QWidget()
+        root = QVBoxLayout(central)
+        root.setContentsMargins(10, 8, 10, 8)
+        root.setSpacing(6)
+
+        self.status_label = QLabel("")
+        self.status_label.setObjectName("CardSub")
+        root.addWidget(self.status_label)
+
+        self._toolbar = self._build_toolbar()
+        root.addWidget(self._toolbar)
+
+        body = QHBoxLayout()
+        body.setSpacing(6)
+        self._thumbs = self._build_thumbnails()
+        body.addWidget(self._thumbs, 0)
+        body.addWidget(self.view, 1)
+        root.addLayout(body, 1)
+
+        self.setCentralWidget(central)
 
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._publish)
         self._timer.start()
 
-    # ------------------------------------------------------------------ pages
+    # -------------------------------------------------------------- toolbar
+    def _build_toolbar(self) -> QWidget:
+        bar = QFrame()
+        bar.setObjectName("Card")
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(6)
+
+        zoom_out = QPushButton(tr("study.reader.zoom_out"))
+        zoom_out.setObjectName("Ghost")
+        zoom_out.clicked.connect(self._zoom_out)
+        zoom_in = QPushButton(tr("study.reader.zoom_in"))
+        zoom_in.setObjectName("Ghost")
+        zoom_in.clicked.connect(self._zoom_in)
+        self._zoom_label = QLabel("100%")
+        self._zoom_label.setObjectName("CardSub")
+        self._zoom_label.setMinimumWidth(46)
+        self._zoom_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        reset = QPushButton(tr("study.reader.fit"))
+        reset.setObjectName("Ghost")
+        reset.clicked.connect(self._reset_zoom)
+
+        layout.addWidget(zoom_out)
+        layout.addWidget(self._zoom_label)
+        layout.addWidget(zoom_in)
+        layout.addWidget(reset)
+        layout.addSpacing(10)
+
+        page_label = QLabel(tr("study.reader.page"))
+        page_label.setObjectName("CardSub")
+        self._page_edit = QLineEdit()
+        self._page_edit.setObjectName("Mono")
+        self._page_edit.setMaximumWidth(48)
+        self._page_edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._page_total = QLabel("")
+        self._page_total.setObjectName("CardSub")
+        go = QPushButton(tr("study.reader.go"))
+        go.setObjectName("Ghost")
+        go.clicked.connect(self._jump_from_edit)
+        self._page_edit.returnPressed.connect(self._jump_from_edit)
+
+        layout.addWidget(page_label)
+        layout.addWidget(self._page_edit)
+        layout.addWidget(self._page_total)
+        layout.addWidget(go)
+        layout.addSpacing(10)
+
+        search = QLineEdit()
+        search.setPlaceholderText(tr("study.reader.search_placeholder"))
+        search.textChanged.connect(self._on_search_text)
+        search.returnPressed.connect(self._search_next)
+        prev = QPushButton(tr("study.reader.prev"))
+        prev.setObjectName("Ghost")
+        prev.clicked.connect(self._search_prev)
+        nxt = QPushButton(tr("study.reader.next"))
+        nxt.setObjectName("Ghost")
+        nxt.clicked.connect(self._search_next)
+        self._match_label = QLabel("")
+        self._match_label.setObjectName("CardSub")
+
+        layout.addWidget(search, 1)
+        layout.addWidget(prev)
+        layout.addWidget(nxt)
+        layout.addWidget(self._match_label)
+        layout.addSpacing(10)
+
+        copy = QPushButton(tr("study.reader.copy"))
+        copy.setObjectName("Ghost")
+        copy.clicked.connect(self._copy_selection)
+        layout.addWidget(copy)
+
+        return bar
+
+    def _build_thumbnails(self) -> QScrollArea:
+        area = QScrollArea()
+        area.setObjectName("Panel")
+        area.setWidgetResizable(True)
+        area.setFixedWidth(THUMB_W + 28)
+        self._thumb_container = QWidget()
+        self._thumb_layout = QVBoxLayout(self._thumb_container)
+        self._thumb_layout.setContentsMargins(6, 6, 6, 6)
+        self._thumb_layout.setSpacing(8)
+        self._thumb_layout.addStretch(1)
+        area.setWidget(self._thumb_container)
+        self._thumb_queue: list[int] = []
+        return area
+
+    # --------------------------------------------------------------- pages
     def _jump(self, page: int) -> None:
         """Open at `page` (1-based), whatever the navigator's API is called.
 
-        Qt 6.12's QPdfPageNavigator offers `jump(page, zoom)`; older bindings
-        had `jumpToPage(page)`. Asking for the one that exists beats guessing
-        and failing quietly, which is how a reader silently opens at page 1.
+        Qt 6.12's QPdfPageNavigator offers `jump(page, location)`; older
+        bindings had `jumpToPage(page)`. Asking for the one that exists beats
+        guessing and failing quietly, which is how a reader silently opens at
+        page 1.
         """
         target = max(0, int(page) - 1)
         navigator = self.view.pageNavigator()
@@ -88,20 +260,34 @@ class StudyPdfWindow(QMainWindow):
             if hasattr(navigator, "jumpToPage"):
                 navigator.jumpToPage(target)
             elif hasattr(navigator, "jump"):
-                from PySide6.QtCore import QPointF
-
                 navigator.jump(target, QPointF(0.0, 0.0))
             else:  # pragma: no cover - no known Qt lacks both
                 log.warning("This Qt build cannot jump to a page; opening at the start.")
         except Exception:  # noqa: BLE001 - a bad page must not break the window
             log.warning("Could not jump to page %s in %s", page, self.path, exc_info=True)
 
+    def _jump_from_edit(self) -> None:
+        text = self._page_edit.text().strip()
+        if not text.isdigit():
+            return
+        total = self.document.pageCount()
+        target = max(1, min(total, int(text)))
+        self._jump(target)
+
+    def _goto_page(self, page: int) -> None:
+        self._jump(page)
+
     def _page_changed(self, page: int) -> None:
         """Remember the page he reached (0-based from Qt, 1-based in the DB)."""
+        # During teardown the navigator can fire stale values; never overwrite
+        # the saved page after we have already closed.
+        if self._closing:
+            return
         number = int(page) + 1
         if number == self._page_saved:
             return
         self._page_saved = number
+        self._page_edit.setText(str(number))
         try:
             self._db.set_study_page(self.path, self.session.subject, number)
         except Exception:  # noqa: BLE001 - never interrupt reading for a write
@@ -110,9 +296,261 @@ class StudyPdfWindow(QMainWindow):
     def current_page(self) -> int:
         return int(self.view.pageNavigator().currentPage()) + 1
 
-    # ------------------------------------------------------------------ focus
+    # ----------------------------------------------------------------- zoom
+    def _zoom_by(self, factor: float) -> None:
+        self.view.setZoomMode(QPdfView.ZoomMode.Custom)
+        self.view.setZoomFactor(
+            zoom_after_step(self.view.zoomFactor(), factor, _ZOOM_MIN, _ZOOM_MAX)
+        )
+
+    def _zoom_in(self) -> None:
+        self._zoom_by(_ZOOM_STEP_IN)
+
+    def _zoom_out(self) -> None:
+        self._zoom_by(_ZOOM_STEP_OUT)
+
+    def _reset_zoom(self) -> None:
+        self.view.setZoomMode(QPdfView.ZoomMode.FitToWidth)
+
+    def _on_zoom_factor_changed(self, _factor: float) -> None:
+        # Track the fit-to-width reference so the copy path can translate mouse
+        # coordinates regardless of the current zoom mode.
+        if self.view.zoomMode() != QPdfView.ZoomMode.Custom:
+            self._fit_zoom = self.view.zoomFactor()
+            self._fit_scale = self._measure_fit_scale()
+        self._zoom_label.setText(f"{round(self.view.zoomFactor() * 100)}%")
+        self._persist_zoom()
+
+    def _measure_fit_scale(self) -> float:
+        """Pixels per PDF point when fit to width, derived from page 0."""
+        if self.document.pageCount() == 0:
+            return 1.0
+        width = self.view.viewport().width()
+        margins = self.view.documentMargins()
+        usable = width - margins.left() - margins.right()
+        page_w = self.document.pagePointSize(0).width()
+        if usable <= 0 or page_w <= 0:
+            return 1.0
+        return usable / page_w
+
+    def _current_scale(self) -> float:
+        """Pixels per PDF point at the current zoom (fit reference scaled)."""
+        if self._fit_scale is not None and self._fit_zoom:
+            return self._fit_scale * (self.view.zoomFactor() / self._fit_zoom)
+        return 1.0
+
+    # ----------------------------------------------------------- zoom store
+    def _zoom_store(self) -> dict | None:
+        """The per-file zoom map, or None when the backing store lacks it."""
+        if not hasattr(self._db, "get_setting"):
+            return None
+        try:
+            data = self._db.get_setting(_ZOOM_SETTING, {})
+            return data if isinstance(data, dict) else {}
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def _load_zoom(self):
+        store = self._zoom_store()
+        if not store:
+            return None
+        return store.get(self.path)
+
+    def _persist_zoom(self) -> None:
+        store = self._zoom_store()
+        if store is None:
+            return
+        if self.view.zoomMode() == QPdfView.ZoomMode.Custom:
+            store[self.path] = {
+                "mode": "custom",
+                "percent": round(self.view.zoomFactor() * 100),
+            }
+        else:
+            store[self.path] = {"mode": "fit"}
+        try:
+            self._db.set_setting(_ZOOM_SETTING, store)
+        except Exception:  # noqa: BLE001 - a failed zoom save must not break reading
+            log.warning("Could not remember the zoom level.", exc_info=True)
+
+    def _apply_saved_zoom(self) -> None:
+        saved = self._load_zoom()
+        if saved and saved.get("mode") == "custom" and isinstance(saved.get("percent"), int):
+            percent = max(20, min(600, int(saved["percent"])))
+            self.view.setZoomMode(QPdfView.ZoomMode.Custom)
+            self.view.setZoomFactor(percent / 100.0)
+        else:
+            self.view.setZoomMode(QPdfView.ZoomMode.FitToWidth)
+
+    # ---------------------------------------------------------------- search
+    def _on_search_text(self, text: str) -> None:
+        text = text.strip()
+        self._search_text = text
+        self.search_model.setSearchString(text)
+        if text and self.search_model.count() > 0:
+            self._search_index = 0
+            self.view.setCurrentSearchResultIndex(0)
+        self._update_match_count()
+
+    def _search_next(self) -> None:
+        total = self.search_model.count()
+        if total == 0:
+            return
+        self._search_index = wrap_index(self._search_index, total, 1)
+        self.view.setCurrentSearchResultIndex(self._search_index)
+
+    def _search_prev(self) -> None:
+        total = self.search_model.count()
+        if total == 0:
+            return
+        self._search_index = wrap_index(self._search_index, total, -1)
+        self.view.setCurrentSearchResultIndex(self._search_index)
+
+    def _on_result_index_changed(self, index: int) -> None:
+        self._search_index = index
+        self._update_match_count()
+
+    def _update_match_count(self) -> None:
+        total = self.search_model.count()
+        if not self._search_text:
+            self._match_label.setText("")
+        elif total == 0:
+            self._match_label.setText(tr("study.reader.no_matches"))
+        else:
+            self._match_label.setText(
+                tr("study.reader.match_count", current=self._search_index + 1, total=total)
+            )
+
+    # ------------------------------------------------------------ selection
+    def _on_doc_status(self, status) -> None:
+        if status != QPdfDocument.Status.Ready:
+            return
+        self._on_zoom_factor_changed(self.view.zoomFactor())
+        self._apply_saved_zoom()
+        self._page_total.setText(
+            tr("study.reader.of", total=self.document.pageCount())
+        )
+        page = opening_page(self.session, self._db.get_study_page(self.path))
+        self._jump(page)
+        self._render_thumbnails()
+
+    def _render_thumbnails(self) -> None:
+        # Spread rendering across the event loop so a big file never freezes
+        # the window on open.
+        self._thumb_queue = list(range(self.document.pageCount()))
+        QTimer.singleShot(0, self._render_next_thumb)
+
+    def _render_next_thumb(self) -> None:
+        if not self._thumb_queue:
+            return
+        page = self._thumb_queue.pop(0)
+        try:
+            self._add_thumb(page)
+        except Exception:  # noqa: BLE001 - one bad page must not stop the rest
+            log.debug("Thumbnail render failed for page %s.", page, exc_info=True)
+        if self._thumb_queue:
+            QTimer.singleShot(0, self._render_next_thumb)
+
+    def _add_thumb(self, page: int) -> None:
+        size = self.document.pagePointSize(page)
+        if size.height() <= 0 or size.width() <= 0:
+            return
+        h = int(round(THUMB_W * (size.height() / size.width())))
+        image = self.document.render(page, QSize(THUMB_W, h))
+        thumb = _Thumb(page, QPixmap.fromImage(image))
+        thumb.clicked.connect(self._goto_page)
+        number = QLabel(str(page + 1))
+        number.setObjectName("CardSub")
+        number.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        # Insert before the trailing stretch so order stays top-to-bottom.
+        self._thumb_layout.insertWidget(self._thumb_layout.count() - 1, thumb)
+        self._thumb_layout.insertWidget(self._thumb_layout.count() - 1, number)
+
+    # ------------------------------------------------------------- copy path
+    def _map_to_page(self, content_x: float, content_y: float):
+        """Map viewport content coordinates to (page_index, QPointF in points)."""
+        scale = self._current_scale()
+        if scale <= 0:
+            return None, None
+        vw = self.view.viewport().width()
+        margins = self.view.documentMargins()
+        point_sizes = [
+            (
+                self.document.pagePointSize(page).width(),
+                self.document.pagePointSize(page).height(),
+            )
+            for page in range(self.document.pageCount())
+        ]
+        index, sx, sy = map_content_to_page(
+            point_sizes,
+            vw,
+            margins.top(),
+            margins.left(),
+            margins.right(),
+            self.view.pageSpacing(),
+            scale,
+            content_x,
+            content_y,
+        )
+        if index is None:
+            return None, None
+        return index, QPointF(sx, sy)
+
+    def _copy_selection(self) -> None:
+        """Copy the text under the drag the user just made.
+
+        Uses Qt's own text extraction (``QPdfDocument.getSelection``), which
+        returns characters in logical reading order, so Arabic and other RTL
+        text copy correctly. Falls back silently if the geometry cannot be
+        resolved; the built-in right-click copy in QPdfView covers that case.
+        """
+        if self._sel_start is None or self._sel_end is None:
+            return
+        start_page, start_pt = self._map_to_page(self._sel_start.x(), self._sel_start.y())
+        end_page, end_pt = self._map_to_page(self._sel_end.x(), self._sel_end.y())
+        if start_page is None or end_page is None:
+            return
+        # Cross-page drags are clamped to the anchor page's bounds.
+        page = start_page
+        size = self.document.pagePointSize(page)
+        start_pt = QPointF(
+            max(0.0, min(size.width(), start_pt.x())),
+            max(0.0, min(size.height(), start_pt.y())),
+        )
+        if end_page == page:
+            end_pt = QPointF(
+                max(0.0, min(size.width(), end_pt.x())),
+                max(0.0, min(size.height(), end_pt.y())),
+            )
+        else:
+            end_pt = QPointF(size.width(), size.height())
+        try:
+            selection = self.document.getSelection(page, start_pt, end_pt)
+            if not selection.isValid():
+                selection = self.document.getSelection(page, end_pt, start_pt)
+            if selection.isValid():
+                selection.copyToClipboard()
+        except Exception:  # noqa: BLE001 - never let a copy break the reader
+            log.debug("Could not copy the selected text.", exc_info=True)
+
+    # ----------------------------------------------------------------- focus
     def eventFilter(self, watched, event):  # noqa: N802 - Qt API
-        if event.type() in {
+        if watched is self.view.viewport():
+            if event.type() == QEvent.Type.MouseButtonPress and isinstance(event, QMouseEvent):
+                self._sel_start = self._to_content(event)
+                self._sel_end = self._sel_start
+            elif event.type() == QEvent.Type.MouseButtonRelease and isinstance(event, QMouseEvent):
+                self._sel_end = self._to_content(event)
+            elif event.type() in {
+                QEvent.Type.MouseButtonPress,
+                QEvent.Type.MouseButtonDblClick,
+                QEvent.Type.MouseMove,
+                QEvent.Type.Wheel,
+                QEvent.Type.KeyPress,
+                QEvent.Type.TouchBegin,
+            }:
+                self._last_interaction = self._mono()
+                self._publish()
+        elif event.type() in {
             QEvent.Type.MouseButtonPress,
             QEvent.Type.MouseButtonDblClick,
             QEvent.Type.MouseMove,
@@ -123,6 +561,12 @@ class StudyPdfWindow(QMainWindow):
             self._last_interaction = self._mono()
             self._publish()
         return super().eventFilter(watched, event)
+
+    def _to_content(self, event: QMouseEvent) -> QPointF:
+        """Viewport-local position -> scrollable content position (px)."""
+        sx = self.view.horizontalScrollBar().value()
+        sy = self.view.verticalScrollBar().value()
+        return QPointF(event.pos().x() + sx, event.pos().y() + sy)
 
     def showEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().showEvent(event)
@@ -137,7 +581,10 @@ class StudyPdfWindow(QMainWindow):
         self._timer.stop()
         if self._probe is not None:
             self._probe.update(viewer_visible=False, window_active=False)
+        # Save the page first: once _closing is set, _page_changed ignores
+        # further updates so it cannot overwrite the final page with a stale one.
         self._page_changed(self.current_page() - 1)
+        self._closing = True
         self.closed.emit()
         super().closeEvent(event)
 
@@ -162,3 +609,20 @@ class StudyPdfWindow(QMainWindow):
             f"{tr('study.left', duration=format_duration(remaining_seconds))} · "
             f"{tr('study.col_subject')}: {self.session.subject}"
         )
+
+
+class _Thumb(QLabel):
+    """A clickable page thumbnail. Clicking it jumps the reader to that page."""
+
+    clicked = Signal(int)
+
+    def __init__(self, page: int, pixmap: QPixmap) -> None:
+        super().__init__()
+        self._page = page
+        self.setPixmap(pixmap)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt API
+        self.clicked.emit(self._page)
+        super().mousePressEvent(event)
