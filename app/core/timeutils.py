@@ -33,11 +33,18 @@ def parse_iso(value: str) -> datetime:
 
 
 def local_day(dt: datetime | None = None) -> date:
-    """Local calendar day for `dt` (default: now). Day resets at 00:00 local."""
+    """Local calendar day for `dt` (default: now). Day resets at 00:00 local.
+
+    A naive value is a LOCAL wall clock, not UTC. Reading it as UTC shifted the
+    day by the machine's offset: at 01:00 in Cairo a naive local `now` became
+    the previous UTC day, and near midnight every caller got the wrong day.
+    Stored timestamps are UTC and arrive here already aware, through
+    `parse_iso` or the clock, so this branch only ever sees local input.
+    """
     if dt is None:
         return datetime.now().astimezone().date()
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+        dt = dt.astimezone()          # interpret as local, deliberately
     return dt.astimezone().date()
 
 

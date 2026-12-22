@@ -127,3 +127,17 @@ def test_the_database_is_wal_and_writes_are_committed(tmp_path):
     finally:
         other.close()
         db.close()
+
+
+def test_a_naive_datetime_is_read_as_local_time():
+    """`local_day` used to read a naive value as UTC, which shifted the day."""
+    from datetime import date, datetime, timezone
+
+    from app.core.timeutils import local_day, local_day_str
+
+    naive = datetime(2026, 12, 22, 1, 0)
+    assert local_day(naive) == date(2026, 12, 22)
+    assert local_day_str(naive) == "2026-12-22"
+    # An aware UTC value still converts to the local day, which may differ.
+    utc = datetime(2026, 12, 21, 23, 30, tzinfo=timezone.utc)
+    assert local_day(utc) == utc.astimezone().date()

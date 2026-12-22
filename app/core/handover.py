@@ -52,6 +52,15 @@ def _connect_read_only(db_path: Path | str) -> sqlite3.Connection:
     return sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2.0)
 
 
+def _aware(moment: datetime | None) -> datetime:
+    """`moment` as an aware local datetime: the comparison needs both sides."""
+    if moment is None:
+        return datetime.now().astimezone()
+    if moment.tzinfo is None:
+        return moment.astimezone()
+    return moment
+
+
 def sitting_running(db_path: Path | str, *, now=None) -> bool:
     """Is a sitting running (or paused) in the copy that holds this profile?
 
@@ -62,7 +71,7 @@ def sitting_running(db_path: Path | str, *, now=None) -> bool:
         from app.core.study.models import StudySession
         from app.core.study.runner import active_session
 
-        now = now or datetime.now()
+        now = _aware(now)
         conn = _connect_read_only(db_path)
     except Exception:  # noqa: BLE001 - unknown is not "safe to kill"
         return True
@@ -96,10 +105,10 @@ def sitting_running(db_path: Path | str, *, now=None) -> bool:
             return True
     if not sessions:
         return False
-    try:
-        if active_session(sessions, now) is not None:
-            return True
-    except Exception:  # noqa: BLE001
+    # No blanket except here: a row that cannot be built already counted as a
+    # sitting above, and a programming error must surface as one instead of
+    # quietly answering "a sitting is running" for every profile.
+    if active_session(sessions, now) is not None:
         return True
     # `active_session` only knows a sitting has begun once the running copy has
     # written its state row, which it does a moment after the clock time. The
@@ -107,7 +116,8 @@ def sitting_running(db_path: Path | str, *, now=None) -> bool:
     # end a sitting counts as running even if nothing has been written yet.
     for session in sessions:
         try:
-            started = datetime.fromisoformat(f"{session.date}T{session.start_time}")
+            started = datetime.fromisoformat(
+                f"{session.date}T{session.start_time}").astimezone()
         except ValueError:
             return True
         if started <= now < started + timedelta(seconds=session.duration_seconds):

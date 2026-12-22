@@ -168,3 +168,52 @@ def test_the_wait_is_bounded(foreign_pid):
     start = time.monotonic()
     assert handover._wait_gone(foreign_pid, 0.3, None) is False
     assert time.monotonic() - start < 3.0
+
+
+# ---------------------------------------------------- aware against aware
+def test_a_naive_now_is_read_as_local_time(tmp_path):
+    """The CI failure: a naive `now` compared against aware start times.
+
+    It passed at UTC+2 and raised TypeError on the UTC runners, where the
+    blanket except turned every profile into "a sitting is running".
+    """
+    from datetime import datetime
+
+    from app.core.handover import sitting_running
+
+    now = datetime.now()                      # deliberately naive
+    path = _db_with_sitting(tmp_path, date=now.date().isoformat(),
+                            start_time=now.strftime("%H:%M"), minutes=90)
+    assert sitting_running(path, now=now) is True
+
+
+def test_a_naive_now_with_no_sitting_is_false(tmp_path):
+    from datetime import datetime, timedelta
+
+    from app.core.handover import sitting_running
+
+    now = datetime.now()
+    path = _db_with_sitting(tmp_path, date=now.date().isoformat(),
+                            start_time=(now - timedelta(hours=5)).strftime("%H:%M"),
+                            minutes=30)
+    assert sitting_running(path, now=now) is False
+
+
+def test_a_programming_error_is_not_mistaken_for_a_sitting(tmp_path, monkeypatch):
+    """Failing safe is right for unreadable data, wrong for a bug."""
+    from datetime import datetime
+
+    import app.core.study.runner as runner
+
+    from app.core import handover
+
+    now = datetime.now()
+    path = _db_with_sitting(tmp_path, date=now.date().isoformat(),
+                            start_time=now.strftime("%H:%M"), minutes=90)
+
+    def boom(*_a, **_k):
+        raise RuntimeError("a bug, not a bad row")
+
+    monkeypatch.setattr(runner, "active_session", boom)
+    with pytest.raises(RuntimeError):
+        handover.sitting_running(path, now=now)
