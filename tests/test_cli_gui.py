@@ -148,8 +148,44 @@ def test_gui_shot_writes_screenshots(tmp_path):
                      "tour-ar.png", "tour.png",
                      "tray_popup-ar.png", "tray_popup.png"]
     assert "wrote" in result.stdout
+    # Every PNG has to decode to a real screen with content on it. The size in
+    # bytes used to stand in for that, and it is a bad proxy: it moves with the
+    # platform's fonts, its antialiasing and how much text is on the screen, so
+    # the tray panel - a 304px glance that is 24 KB here and under 5 KB on
+    # Windows - crossed the floor on a Windows run while the render was fine.
+    # What this proves: the file is a readable image, it is at least the size of
+    # the screen it is supposed to be, and enough of its pixels differ from its
+    # own background that text, chips and hairlines are really there. What it
+    # stops proving: nothing about the PNG's size, which was never the property
+    # worth holding.
+    pytest.importorskip("PySide6")
+    from PySide6.QtGui import QImage
+
     for name in paths:
-        assert (tmp_path / name).stat().st_size > 5_000
+        image = QImage(str(tmp_path / name))
+        assert not image.isNull(), name
+        if name.startswith("tray_popup"):
+            # The tray panel is a narrow glance by design, not a page.
+            assert image.width() > 240 and image.height() > 240, name
+        else:
+            assert image.width() > 400 and image.height() > 300, name
+        samples = [(x, y)
+                   for x in range(0, image.width(), 3)
+                   for y in range(0, image.height(), 3)]
+        counts: dict[int, int] = {}
+        for x, y in samples:
+            value = image.pixel(x, y)
+            counts[value] = counts.get(value, 0) + 1
+        background = max(counts, key=counts.get)
+        bg = ((background >> 16) & 0xFF, (background >> 8) & 0xFF, background & 0xFF)
+        ink = 0
+        for x, y in samples:
+            value = image.pixel(x, y)
+            if (abs(((value >> 16) & 0xFF) - bg[0])
+                    + abs(((value >> 8) & 0xFF) - bg[1])
+                    + abs((value & 0xFF) - bg[2])) > 60:
+                ink += 1
+        assert ink > 200, f"{name} looks blank ({ink} ink pixels)"
 
 
 def test_gui_shot_output_is_a_real_dashboard(tmp_path):
