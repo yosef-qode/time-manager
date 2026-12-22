@@ -82,9 +82,20 @@ def _say(widget: QLabel, text: str, role: str = "") -> None:
     style.polish(widget)
 
 
-class SettingsDialog(QDialog):
+class SettingsPage(QWidget):
+    """Settings as a page inside the main window, not a window of its own.
+
+    He asked for it plainly: settings should not open in a separate window. The
+    form is the same form; what changed is where it lives and what its second
+    button means. Save stays, because a page that applies as you type would
+    surprise him mid-form. Close is gone: a page has no window to close, and
+    "Back to dashboard" is the honest version of what the button was for.
+    """
+
     # Carries a newer release up to the main window, which owns the download.
     update_available = Signal(object)
+    #: He wants the dashboard again: the window decides what that means.
+    back_requested = Signal()
     # (kind, version, release) - kind is "newer", "current" or "failed".
     update_checked = Signal(object)
 
@@ -101,8 +112,13 @@ class SettingsDialog(QDialog):
         self.resize(640, 720)
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(16, 16, 16, 12)
+        outer.setContentsMargins(26, 22, 26, 18)
         outer.setSpacing(12)
+        # The page carries its own heading: a screen inside the window needs to
+        # say what it is without a title bar doing it.
+        self.page_title = QLabel()
+        self.page_title.setObjectName("Title")
+        outer.addWidget(self.page_title)
 
         # Scroll on short screens instead of pushing Save off-screen (same
         # treatment as the rule editor).
@@ -469,14 +485,16 @@ class SettingsDialog(QDialog):
             self.sound_path,
         )
 
-        self.buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Close)
-        # The catalog owns these labels (Qt's built-in text is English only).
-        self.buttons.button(QDialogButtonBox.Save).setText(tr("dlg.save"))
-        self.buttons.button(QDialogButtonBox.Save).setObjectName("Primary")
-        self.buttons.button(QDialogButtonBox.Close).setObjectName("Ghost")
-        self.buttons.button(QDialogButtonBox.Close).setText(tr("dlg.close"))
-        self.buttons.accepted.connect(self._save)
-        self.buttons.rejected.connect(self.reject)
+        # Save stays; the second button navigates instead of dismissing.
+        self.buttons = QDialogButtonBox()
+        self.save_button = self.buttons.addButton(
+            tr("dlg.save"), QDialogButtonBox.ButtonRole.AcceptRole)
+        self.save_button.setObjectName("Primary")
+        self.back_button = self.buttons.addButton(
+            tr("set.back_to_dashboard"), QDialogButtonBox.ButtonRole.RejectRole)
+        self.back_button.setObjectName("Ghost")
+        self.save_button.clicked.connect(self._save)
+        self.back_button.clicked.connect(self.back_requested.emit)
         outer.addWidget(self.buttons)
 
         # Re-label when the language changes from anywhere (this dialog, the
@@ -515,6 +533,11 @@ class SettingsDialog(QDialog):
 
     def retranslate_ui(self) -> None:
         self.setWindowTitle(tr("set.title"))
+        if hasattr(self, "page_title"):
+            self.page_title.setText(tr("set.title"))
+        if hasattr(self, "save_button"):
+            self.save_button.setText(tr("dlg.save"))
+            self.back_button.setText(tr("set.back_to_dashboard"))
         self.language_box.setTitle(tr("set.group_language"))
         self.language_label.setText(tr("set.language"))
         self.language_hint.setText(tr("set.language_hint"))
@@ -871,9 +894,9 @@ class SettingsDialog(QDialog):
         self._stop_test_sound()
         super().closeEvent(event)
 
-    def reject(self) -> None:
-        self._stop_test_sound()
-        super().reject()
+    def refresh_link_state(self) -> None:
+        """Public: the window asks again each time it lands on the page."""
+        self._refresh_link_state()
 
     def _use_builtin_sound(self) -> None:
         """Back to the bundled rain, dropping his own file from the choice."""
@@ -969,3 +992,41 @@ class SettingsDialog(QDialog):
             _say(self.message, port_note + startup_note + watchdog_note, "warn")
         else:
             _say(self.message, tr("set.saved") + startup_note + watchdog_note)
+
+
+class SettingsDialog(QDialog):
+    """The page in a window, for the callers that still open one.
+
+    Kept deliberately thin: it holds a SettingsPage and forwards what the
+    window needs, so the page is the single implementation and no call site or
+    test had to be rewritten. The in-window page is the real path.
+    """
+
+    def __init__(self, service, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.page = SettingsPage(service, self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(self.page)
+        self.page.back_requested.connect(self.accept)
+        self.setWindowTitle(tr("set.title"))
+        language_manager().changed.connect(lambda *_: self.setWindowTitle(tr("set.title")))
+        self.resize(640, 720)
+
+    def reject(self) -> None:
+        # A rejected dialog never gets the page's closeEvent, and a sound test
+        # must not keep playing behind a closed window.
+        self.page._stop_test_sound()
+        super().reject()
+
+    def closeEvent(self, event) -> None:  # noqa: N802 - Qt's name
+        self.page._stop_test_sound()
+        super().closeEvent(event)
+
+    def __getattr__(self, name: str):
+        # Everything the tests and callers reach for lives on the page.
+        try:
+            page = object.__getattribute__(self, "page")
+        except AttributeError:
+            raise AttributeError(name) from None
+        return getattr(page, name)

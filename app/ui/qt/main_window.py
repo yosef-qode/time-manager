@@ -51,7 +51,7 @@ from app.core.study.library import LibraryError
 from app.core.study.progress import resolve_session_file
 from app.ui.qt.rule_editor import RuleDialog
 from app.ui.qt import confirm
-from app.ui.qt.settings_dialog import SettingsDialog
+from app.ui.qt.settings_dialog import SettingsDialog, SettingsPage
 from app.ui.qt.extension_help import ExtensionHelpDialog
 from app.ui.qt.tour import DEFAULT_STEPS, TourOverlay
 
@@ -154,7 +154,7 @@ class MainWindow(QMainWindow):
         self.nav_sessions.clicked.connect(lambda: self._select_nav("sessions"))
         self.nav_reports.clicked.connect(lambda: self._select_nav("reports"))
         self.nav_rules.clicked.connect(lambda: self._select_nav("rules"))
-        self.nav_settings.clicked.connect(self._open_settings)
+        self.nav_settings.clicked.connect(lambda: self._select_nav("settings"))
         side.addStretch(1)
 
         # The secondary controls live at the foot of the sidebar: the header
@@ -386,6 +386,13 @@ class MainWindow(QMainWindow):
         self.sessions.skip_requested.connect(self._skip_study_session)
         self.pages.addWidget(self.sessions)
 
+        # Settings is a page in the same stack as the rest, not a window he has
+        # to close: the sidebar lands on it like any other screen.
+        self.settings_page = SettingsPage(self.service)
+        self.settings_page.update_available.connect(self._show_update_offer)
+        self.settings_page.back_requested.connect(lambda: self._select_nav("dashboard"))
+        self.pages.addWidget(self.settings_page)
+
         # The study reader: opened by the monitor's session state, never by a
         # click, and it publishes focus signals the machine reads.
         self._study_window = None
@@ -508,8 +515,9 @@ class MainWindow(QMainWindow):
         self.nav_sessions.setChecked(page == "sessions")
         self.nav_reports.setChecked(page == "reports")
         self.nav_rules.setChecked(page == "rules")
+        self.nav_settings.setChecked(page == "settings")
         self.pages.setCurrentIndex(
-            {"reports": 1, "sessions": 2}.get(page, 0)
+            {"reports": 1, "sessions": 2, "settings": 3}.get(page, 0)
         )
         if page == "dashboard":
             self.scroll.verticalScrollBar().setValue(0)
@@ -517,6 +525,10 @@ class MainWindow(QMainWindow):
             self.refresh_sessions()
         elif page == "reports":
             self.refresh_reports()
+        elif page == "settings":
+            # Coming back to the page must show the live port and link state,
+            # not what it said the last time it was open.
+            self.settings_page.refresh_link_state()
         else:
             self.scroll.ensureWidgetVisible(self.rules_title_widget(), 0, 0)
 
@@ -1420,10 +1432,8 @@ class MainWindow(QMainWindow):
         ExtensionHelpDialog(self.service, parent=self).exec()
 
     def _open_settings(self) -> None:
-        dialog = SettingsDialog(self.service, parent=self)
-        dialog.update_available.connect(self._show_update_offer)
-        dialog.exec()
-        self.refresh()
+        """Open settings where it lives: a page in this window."""
+        self._select_nav("settings")
 
     # ------------------------------------------------------------------ window
     def closeEvent(self, event: QCloseEvent) -> None:
