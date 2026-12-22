@@ -733,6 +733,9 @@ class SessionRow:
     #: time so the row can say both.
     shifted: bool = False
     scheduled_label: str = ""
+    #: True when the queue has not reached this sitting yet. It is not missed
+    #: and it is not late: it is waiting for the sitting before it to end.
+    waiting_turn: bool = False
     #: Where the time went, worded as an estimate. Empty when nothing is
     #: recorded yet: an unrecorded sitting is not a zero.
     focus_label: str = ""
@@ -813,6 +816,8 @@ def sessions_view(snapshot, now: datetime | None = None) -> SessionsView:
             if queue_start != start:
                 row = replace(row, time_label=queue_start, shifted=True,
                               scheduled_label=start)
+            if not slot.get("begun") and not slot.get("done"):
+                row = replace(row, waiting_turn=True)
         if day < today_key:
             past.append(row)
         elif day == today_key:

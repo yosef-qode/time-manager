@@ -341,6 +341,12 @@ class StudyPauseState:
     off the clock, or a restart in the middle of the day would restart the
     sitting with its full length. A sitting with no recorded start has not
     begun, which is also how the sequence knows which sitting is next.
+
+    `seen_at` is the last moment the agent was watching this sitting run. It is
+    a heartbeat, not a pause: on the first tick after a restart it is how the
+    app learns that hours passed with nobody watching, and gives that time back
+    instead of spending it. Sleeping is the same gap, which is why a machine
+    that slept through a sitting does not come back to a finished one.
     """
 
     paused_seconds: int = 0
@@ -348,6 +354,7 @@ class StudyPauseState:
     waited_seconds: int = 0
     break_ends_at: str | None = None
     started_at: str | None = None
+    seen_at: str | None = None
 
 
 # --------------------------------------------------------------- recurrence
