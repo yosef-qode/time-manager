@@ -321,7 +321,7 @@ class StudySession:
 
 @dataclass(frozen=True)
 class StudyPauseState:
-    """One sitting's frozen time: absence pauses and the wait after a break.
+    """One sitting's frozen time, and the moment it actually began.
 
     Both freeze the sitting's own clock, for the same reason: the time he is
     not studying is not spent study time. They differ in how they end.
@@ -334,12 +334,33 @@ class StudyPauseState:
       changes nothing.
 
     `paused_seconds` and `waited_seconds` are the totals already given back.
+
+    `started_at` is when the sitting actually began, and it is only written
+    when sessions run in sequence: there a sitting is not anchored to its
+    scheduled time any more, so the start has to be stored rather than read
+    off the clock, or a restart in the middle of the day would restart the
+    sitting with its full length. A sitting with no recorded start has not
+    begun, which is also how the sequence knows which sitting is next.
+
+    `skipped_at` is when he decided not to do this sitting. It is not a
+    deletion: the sitting stays in the plan, its time is simply spent, and the
+    queue carries on from that moment. Without it one sitting he does not want
+    would hold the whole day.
+
+    `seen_at` is the last moment the agent was watching this sitting run. It is
+    a heartbeat, not a pause: on the first tick after a restart it is how the
+    app learns that hours passed with nobody watching, and gives that time back
+    instead of spending it. Sleeping is the same gap, which is why a machine
+    that slept through a sitting does not come back to a finished one.
     """
 
     paused_seconds: int = 0
     paused_since: str | None = None
     waited_seconds: int = 0
     break_ends_at: str | None = None
+    started_at: str | None = None
+    seen_at: str | None = None
+    skipped_at: str | None = None
 
 
 # --------------------------------------------------------------- recurrence

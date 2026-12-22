@@ -1,3 +1,3 @@
 """Time Manager desktop agent."""
 
-__version__ = "1.6.3"  # the book is chosen while preparing the plan, not at the first sitting
+__version__ = "1.7.1"  # the queue keeps the time nobody watched, and the day rolls forward

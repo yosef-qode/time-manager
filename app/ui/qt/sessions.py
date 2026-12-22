@@ -32,6 +32,7 @@ class SessionRowWidget(QFrame):
 
     delete_requested = Signal(int)
     edit_requested = Signal(int)
+    skip_requested = Signal(int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -65,6 +66,21 @@ class SessionRowWidget(QFrame):
         self.edited_chip.setToolTip(tr("study.edited_hint"))
         row.addWidget(self.edited_chip, 0, Qt.AlignTop)
 
+        # Says this sitting is later than its clock time because the one before
+        # it ran over: the time shown is when it will really run.
+        self.queue_chip = Chip(tr("study.shifted_badge"), "muted")
+        self.queue_chip.setVisible(False)
+        self.queue_chip.setToolTip(tr("study.shifted_hint", time=""))
+        row.addWidget(self.queue_chip, 0, Qt.AlignTop)
+
+        self.skip_button = QPushButton(tr("study.skip"))
+        self.skip_button.setObjectName("Ghost")
+        self.skip_button.setCursor(Qt.PointingHandCursor)
+        self.skip_button.setToolTip(tr("study.skip_hint"))
+        self.skip_button.setVisible(False)
+        self.skip_button.clicked.connect(self._skip)
+        row.addWidget(self.skip_button, 0, Qt.AlignTop)
+
         self.edit_button = QPushButton(tr("study.edit"))
         self.edit_button.setObjectName("Ghost")
         self.edit_button.setCursor(Qt.PointingHandCursor)
@@ -81,6 +97,9 @@ class SessionRowWidget(QFrame):
         self._paused = False
         self._waiting = False
         self._edited = False
+        self._scheduled_label = ""
+        self._waiting_turn = False
+        self._skipped = False
 
     def set_row(self, row: viewmodel.SessionRow) -> None:
         self._session_id = row.session_id
@@ -97,9 +116,25 @@ class SessionRowWidget(QFrame):
         self._edited = bool(row.edited)
         self.edited_chip.setVisible(self._edited)
         self.edited_chip.setToolTip(tr("study.edited_hint"))
+        self._scheduled_label = row.scheduled_label
+        self._waiting_turn = bool(row.waiting_turn)
+        self.queue_chip.setVisible(bool(row.shifted) or self._waiting_turn)
+        self.queue_chip.setText(
+            tr("study.skipped") if self._skipped
+            else tr("study.waiting_turn") if self._waiting_turn
+            else tr("study.shifted_badge"))
+        self.queue_chip.setToolTip(
+            tr("study.waiting_turn_hint") if self._waiting_turn
+            else tr("study.shifted_hint", time=row.scheduled_label))
         self.state_chip.setVisible(row.active)
         if row.active:
             self.state_chip.setText(self._chip_text())
+        self.skip_button.setVisible(bool(row.can_skip))
+        self._skipped = bool(row.skipped)
+        if row.skipped:
+            self.queue_chip.setText(tr("study.skipped"))
+            self.queue_chip.setToolTip(tr("study.skip_hint"))
+            self.queue_chip.setVisible(True)
 
     def retranslate(self) -> None:
         """The words this row owns, re-read after a language switch.
@@ -112,8 +147,17 @@ class SessionRowWidget(QFrame):
         """
         self.edit_button.setText(tr("study.edit"))
         self.delete_button.setText(tr("study.delete"))
+        self.skip_button.setText(tr("study.skip"))
+        self.skip_button.setToolTip(tr("study.skip_hint"))
         self.edited_chip.setText(tr("study.edited_badge"))
         self.edited_chip.setToolTip(tr("study.edited_hint"))
+        self.queue_chip.setText(
+            tr("study.skipped") if self._skipped
+            else tr("study.waiting_turn") if self._waiting_turn
+            else tr("study.shifted_badge"))
+        self.queue_chip.setToolTip(
+            tr("study.waiting_turn_hint") if self._waiting_turn
+            else tr("study.shifted_hint", time=self._scheduled_label))
         self.focus_label.setToolTip(tr("study.focus_note"))
         if self.state_chip.isVisible():
             self.state_chip.setText(self._chip_text())
@@ -128,6 +172,10 @@ class SessionRowWidget(QFrame):
     def _edit(self) -> None:
         if self._session_id is not None:
             self.edit_requested.emit(int(self._session_id))
+
+    def _skip(self) -> None:
+        if self._session_id is not None:
+            self.skip_requested.emit(int(self._session_id))
 
     def _delete(self) -> None:
         if self._session_id is not None:
@@ -249,6 +297,7 @@ class SessionsPage(QWidget):
     import_requested = Signal()
     delete_requested = Signal(int)
     edit_requested = Signal(int)
+    skip_requested = Signal(int)
     continue_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -363,6 +412,7 @@ class SessionsPage(QWidget):
             widget = SessionRowWidget()
             widget.delete_requested.connect(self.delete_requested.emit)
             widget.edit_requested.connect(self.edit_requested.emit)
+            widget.skip_requested.connect(self.skip_requested.emit)
             panel.body.insertWidget(max(0, panel.body.count() - 1), widget)
             existing.append(widget)
         for widget, row in zip(existing, rows):
