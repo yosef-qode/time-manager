@@ -415,6 +415,12 @@ class StudySchedule:
     allowed_domains: tuple[str, ...] = ()
     counted_domains: tuple[str, ...] = ()
     website_policy: str = DEFAULT_WEBSITE_POLICY
+    #: The book this schedule is for, chosen once when the plan is prepared.
+    #: None means "no book chosen at the schedule level", and the sittings it
+    #: generates fall back to the subject's library copy and then to the
+    #: subject's own name. A path does not have to exist on disk: the reader
+    #: asks for the real file when it first needs it.
+    pdf_path: str | None = None
     enabled: bool = True
     id: int | None = None
 
@@ -470,12 +476,17 @@ class StudySchedule:
         self.allowed_domains = allowed_domains
         self.counted_domains = counted_domains
         self.website_policy = normalize_website_policy(self.website_policy)
+        book = str(self.pdf_path or "").strip()
+        if book and not book.lower().endswith(".pdf"):
+            raise ValueError("The schedule's book must be a PDF.")
+        self.pdf_path = book or None
         self.enabled = bool(self.enabled)
 
     # ------------------------------------------------------------------ shape
     def to_db_values(self) -> dict:
         return {
             "id": self.id,
+            "pdf_path": self.pdf_path,
             "subject": self.subject,
             "name": self.name,
             "start_time": self.start_time,
@@ -510,6 +521,7 @@ class StudySchedule:
             allowed_domains=tuple(json.loads(data.get("allowed_domains_json") or "[]")),
             counted_domains=tuple(json.loads(data.get("counted_domains_json") or "[]")),
             website_policy=data.get("website_policy") or DEFAULT_WEBSITE_POLICY,
+            pdf_path=data.get("pdf_path"),
             enabled=bool(data.get("enabled", 1)),
         )
 

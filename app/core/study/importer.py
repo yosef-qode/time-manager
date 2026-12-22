@@ -33,6 +33,11 @@ websites". Neither list is read as "no restriction": that is a third setting
 the entry format has no spelling for, so it stays something he chooses per
 sitting in the editor.
 
+``excluded_dates`` is optional: a list of ``YYYY-MM-DD`` days the plan is off.
+A file without it imports exactly as it always did, and a dated entry that
+falls on an excluded day is skipped and counted rather than imported. Weekly
+schedules consult the same list when they regenerate.
+
 Top-level metadata (``app``, ``record``, ``note_ar``, ``note_en``, ``pace``) is
 not imported and is not an error.
 """
@@ -41,6 +46,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from datetime import date as date_cls
 
 from app.core.study.models import (
     DEFAULT_WEBSITE_POLICY,
@@ -98,6 +104,8 @@ class PlanImport:
     schedules: tuple["StudySchedule", ...] = ()
     problems: tuple[PlanProblem, ...] = ()
     overlaps: tuple[str, ...] = ()  # readable, but two sittings share a minute
+    #: Days the plan is off. Empty for every file that does not name them.
+    excluded_dates: tuple[str, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -115,7 +123,11 @@ class ImportResult:
     total: int = 0
     imported: int = 0
     skipped_existing: int = 0
+    #: Entries that fell on an excluded day: skipped, not a failure.
+    skipped_excluded: int = 0
     problems: tuple[PlanProblem, ...] = ()
+    #: Readable, imported, and worth saying: an unresolved book, for example.
+    warnings: tuple[PlanProblem, ...] = ()
     overlaps: tuple[str, ...] = ()
     schedules_imported: int = 0
 
@@ -152,6 +164,10 @@ def parse_study_plan(text: str) -> PlanImport:
             key="study.problem.format",
             params=(("found", str(found_format)), ("expected", FORMAT)),
         ),))
+
+    excluded, excluded_problem = _read_excluded_dates(document.get("excluded_dates"))
+    if excluded_problem is not None:
+        return PlanImport(problems=(excluded_problem,))
 
     raw_entries = document.get("sessions")
     if not isinstance(raw_entries, list):
@@ -196,6 +212,7 @@ def parse_study_plan(text: str) -> PlanImport:
     return PlanImport(
         sessions=tuple(sessions), schedules=tuple(schedules),
         problems=tuple(problems), overlaps=overlaps,
+        excluded_dates=excluded,
     )
 
 
@@ -209,9 +226,17 @@ def import_study_plan(db, text: str) -> ImportResult:
 
     imported = 0
     skipped = 0
+    skipped_excluded = 0
     from app.database.db import StudySessionDuplicate  # local: avoids a cycle
 
+    # The excluded days belong to the plan, so an import replaces them whole.
+    db.set_study_excluded_dates(plan.excluded_dates)
+    excluded = frozenset(plan.excluded_dates)
+
     for session in plan.sessions:
+        if session.date in excluded:
+            skipped_excluded += 1
+            continue
         try:
             db.add_study_session(session)
         except StudySessionDuplicate:
@@ -223,13 +248,22 @@ def import_study_plan(db, text: str) -> ImportResult:
     # output: the anchor date's sitting is already inserted above, and the
     # sync fills the horizon from there.
     schedules = 0
+    warnings: list[PlanProblem] = []
     for schedule in plan.schedules:
+        book, warning = _resolve_book(db, schedule.subject, schedule.pdf_path)
+        schedule.pdf_path = book
+        if warning is not None:
+            warnings.append(warning)
         schedule_id = db.add_study_schedule(schedule)
         schedule.id = schedule_id
         anchor = schedule.start_date
+        previous = tuple(item for item in (db.get_study_file(schedule.subject) or "",
+                                           f"{schedule.subject}.pdf") if item)
         db.sync_study_schedule(
             schedule, today=anchor, horizon_days=56,
-            pdf_path=(plan.sessions[0].pdf_path if plan.sessions else schedule.name),
+            pdf_path=(book or (previous[0] if previous else f"{schedule.subject}.pdf")),
+            previous_paths=previous,
+            excluded=excluded,
         )
         schedules += 1
 
@@ -237,12 +271,60 @@ def import_study_plan(db, text: str) -> ImportResult:
         total=plan.count,
         imported=imported,
         skipped_existing=skipped,
+        skipped_excluded=skipped_excluded,
         overlaps=plan.overlaps,
+        warnings=tuple(warnings),
         schedules_imported=schedules,
     )
 
 
 # -------------------------------------------------------------------- helpers
+def _read_excluded_dates(value: object) -> tuple[tuple[str, ...], PlanProblem | None]:
+    """The plan's days off: absent means none, and a bad date is refused."""
+    if value is None:
+        return (), None
+    if not isinstance(value, list):
+        return (), PlanProblem(
+            0, "", "excluded_dates must be a list of dates",
+            key="study.problem.excluded_not_list",
+        )
+    out: list[str] = []
+    for item in value:
+        text = str(item or "").strip()
+        try:
+            parsed = date_cls.fromisoformat(text)
+        except (TypeError, ValueError):
+            return (), PlanProblem(
+                0, "", f"{text!r} is not a date",
+                key="study.problem.excluded_bad_date", params=(("value", text),),
+            )
+        if parsed.isoformat() not in out:
+            out.append(parsed.isoformat())
+    return tuple(out), None
+
+
+def _resolve_book(db, subject: str, declared: str | None):
+    """The schedule's book, resolved once: a real file, the library, or none.
+
+    A path that is not a file yet is not stored at the schedule level: the
+    sittings still generate (the reader asks for the file when it needs it) and
+    the import says so instead of dropping the subject.
+    """
+    from pathlib import Path
+
+    text = str(declared or "").strip()
+    if text and Path(text).is_file():
+        return text, None
+    library = db.get_study_file(subject) or ""
+    if library:
+        return library, None
+    return None, PlanProblem(
+        0, subject,
+        f"{text or subject}: the book is not in the library yet",
+        key="study.problem.book_not_resolved", params=(("subject", subject),),
+    )
+
+
 def _read_entry(position: int, entry: object) -> tuple[StudySession | None, PlanProblem | None]:
     """Turn one document entry into a StudySession, or say why it cannot."""
     if not isinstance(entry, dict):
@@ -333,6 +415,9 @@ def _read_schedule(
             allowed_domains=session.allowed_domains,
             counted_domains=session.counted_domains,
             enabled=session.enabled,
+            # The rule carries the entry's book, resolved once on import: a real
+            # file stays, an unresolved name becomes NULL plus a warning.
+            pdf_path=session.pdf_path,
             # The rule carries the entry's website setting, and the sittings it
             # generates inherit it.
             website_policy=session.website_policy,

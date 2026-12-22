@@ -1077,18 +1077,33 @@ class AgentService:
         created, notes = self.sync_study_schedule(schedule)
         return schedule.id, created, notes
 
+    def study_book_for(self, subject: str, chosen: str | None = None) -> tuple[str, tuple[str, ...]]:
+        """The book a subject's sittings open, and what it may replace.
+
+        The order is the schedule's own choice first, then the subject's copy in
+        the library, then the placeholder the plan has always used (a document
+        named after the subject). Resolution happens here, once per save or
+        sync, and never on a tick: a path is a fact about the plan, not about
+        the clock.
+
+        The second value is every path the scheduler itself could have written
+        before, so a sync can tell its own earlier answer from a sitting he
+        pointed somewhere by hand.
+        """
+        assert self.db is not None
+        library = self.db.get_study_file(subject) or ""
+        fallback = f"{subject}.pdf"
+        path = str(chosen or "").strip() or library or fallback
+        return path, tuple(item for item in (library, fallback) if item)
+
     def sync_study_schedule(self, schedule: StudySchedule) -> tuple[int, list[str]]:
         assert self.db is not None and schedule.id is not None
-        path = self.db.get_study_file(schedule.subject) or ""
-        if not path:
-            # No document chosen yet: the sittings are still real, and the
-            # reader asks for the file when it is first needed. The placeholder
-            # keeps the plan's own convention (a document named after the
-            # subject) and passes the model's "must be a PDF" rule.
-            path = f"{schedule.subject}.pdf"
+        path, previous = self.study_book_for(schedule.subject, schedule.pdf_path)
         today = local_day_str(self.clock.local_now().astimezone())
         return self.db.sync_study_schedule(
             schedule, today=today, horizon_days=STUDY_HORIZON_DAYS, pdf_path=path,
+            previous_paths=previous,
+            excluded=self.db.study_excluded_dates(),
         )
 
     def _sync_schedules_for_subject(self, subject: str, pdf_path: str) -> None:
@@ -1099,8 +1114,11 @@ class AgentService:
         for schedule in self.db.list_study_schedules(enabled_only=True):
             if schedule.subject != subject or schedule.id is None:
                 continue
+            path, previous = self.study_book_for(subject, schedule.pdf_path)
             self.db.sync_study_schedule(
-                schedule, today=today, horizon_days=STUDY_HORIZON_DAYS, pdf_path=pdf_path,
+                schedule, today=today, horizon_days=STUDY_HORIZON_DAYS, pdf_path=path,
+                previous_paths=previous,
+                excluded=self.db.study_excluded_dates(),
             )
 
     def sync_study_schedules(self) -> int:
