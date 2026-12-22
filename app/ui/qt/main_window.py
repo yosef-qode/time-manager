@@ -363,6 +363,7 @@ class MainWindow(QMainWindow):
         self.sessions.continue_requested.connect(self._continue_study_break)
         self.sessions.edit_requested.connect(self._edit_study_session)
         self.sessions.delete_requested.connect(self._delete_study_session)
+        self.sessions.skip_requested.connect(self._skip_study_session)
         self.pages.addWidget(self.sessions)
 
         # The study reader: opened by the monitor's session state, never by a
@@ -749,6 +750,21 @@ class MainWindow(QMainWindow):
         box.setStandardButtons(QMessageBox.Ok)
         box.button(QMessageBox.Ok).setText(tr("dlg.ok"))
         box.exec()
+
+    def _skip_study_session(self, session_id: int) -> None:
+        """Skip one sitting: it will not run, and the queue moves on."""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Question)
+        box.setWindowTitle(tr("study.title"))
+        box.setText(tr("study.skip_confirm"))
+        box.setStandardButtons(QMessageBox.Yes | QMessageBox.Cancel)
+        box.button(QMessageBox.Yes).setText(tr("study.skip"))
+        box.button(QMessageBox.Cancel).setText(tr("dlg.cancel"))
+        if box.exec() != QMessageBox.Yes:
+            return
+        if self.service.skip_study_session(int(session_id)):
+            self.statusBar().showMessage(tr("study.skipped"), 4000)
+        self.refresh_sessions()
 
     def _delete_study_session(self, session_id: int) -> None:
         box = QMessageBox(self)

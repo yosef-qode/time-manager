@@ -342,6 +342,11 @@ class StudyPauseState:
     sitting with its full length. A sitting with no recorded start has not
     begun, which is also how the sequence knows which sitting is next.
 
+    `skipped_at` is when he decided not to do this sitting. It is not a
+    deletion: the sitting stays in the plan, its time is simply spent, and the
+    queue carries on from that moment. Without it one sitting he does not want
+    would hold the whole day.
+
     `seen_at` is the last moment the agent was watching this sitting run. It is
     a heartbeat, not a pause: on the first tick after a restart it is how the
     app learns that hours passed with nobody watching, and gives that time back
@@ -355,6 +360,7 @@ class StudyPauseState:
     break_ends_at: str | None = None
     started_at: str | None = None
     seen_at: str | None = None
+    skipped_at: str | None = None
 
 
 # --------------------------------------------------------------- recurrence

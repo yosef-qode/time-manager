@@ -736,6 +736,11 @@ class SessionRow:
     #: True when the queue has not reached this sitting yet. It is not missed
     #: and it is not late: it is waiting for the sitting before it to end.
     waiting_turn: bool = False
+    #: True when he skipped this sitting: it will not run, and the queue has
+    #: already moved past it.
+    skipped: bool = False
+    #: True when the queue is on and this sitting can still be skipped.
+    can_skip: bool = False
     #: Where the time went, worded as an estimate. Empty when nothing is
     #: recorded yet: an unrecorded sitting is not a zero.
     focus_label: str = ""
@@ -825,6 +830,10 @@ def sessions_view(snapshot, now: datetime | None = None) -> SessionsView:
                               scheduled_label=start)
             if not slot.get("begun") and not slot.get("done"):
                 row = replace(row, waiting_turn=True)
+            if slot.get("skipped"):
+                row = replace(row, skipped=True)
+            if not slot.get("done"):
+                row = replace(row, can_skip=True)
         if day < today_key:
             # An older sitting that never ran keeps its place in history but
             # says so: "not started", never a finished sitting that did nothing.

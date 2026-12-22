@@ -464,6 +464,82 @@ def test_a_sitting_the_queue_moved_stays_today_and_says_so(db):
     assert tr("study.shifted_badge")  # the badge has words in both catalogs
 
 
+# -------------------------------------------------------------------- skip
+def test_skip_takes_the_sitting_out_and_the_next_one_runs(db):
+    queue_on(db)
+    db.add_study_session(session())
+    db.add_study_session(session(start_time="17:20", duration_seconds=1800,
+                                 name="منطق · تسميع"))
+    clock = FakeClock(datetime(2026, 12, 21, 16, 30))
+    runner = machine(db, clock)
+    runner.tick(present())
+    run_for(runner, clock, 300)
+
+    first = db.list_study_sessions()[0]
+    assert runner.skip(session_key(first)) is True
+    tick = runner.tick(present())
+    # The next sitting is the one running now, and the skipped one never comes
+    # back: its own clock time has not even arrived yet.
+    assert tick.active is None or tick.active.session.start_time != "16:00"
+    assert "STUDY_SESSION_SKIPPED" in [row["kind"] for row in db.list_audit(limit=50)]
+
+    slots = day_chain(db.list_study_sessions(), clock.local_now().astimezone(),
+                      db.list_study_states())
+    assert slots[0].skipped is True and slots[0].done is True
+    assert slots[1].done is False
+
+
+def test_skip_a_sitting_the_queue_has_not_reached(db):
+    """Skipping one ahead of time: the day carries on from that moment."""
+    queue_on(db)
+    db.add_study_session(session())
+    db.add_study_session(session(start_time="17:20", duration_seconds=1800,
+                                 name="منطق · تسميع"))
+    clock = FakeClock(datetime(2026, 12, 21, 16, 0))
+    runner = machine(db, clock)
+    runner.tick(present())
+    run_for(runner, clock, 600)          # 16:10, first sitting running
+
+    second = db.list_study_sessions()[1]
+    assert runner.skip(session_key(second)) is True
+    run_for(runner, clock, 60)
+    tick = runner.tick(present())
+    assert tick.active is not None and tick.active.session.start_time == "16:00"
+
+
+def test_skip_needs_the_queue(db):
+    db.add_study_session(session())
+    clock = FakeClock(datetime(2026, 12, 21, 16, 0))
+    runner = machine(db, clock)
+    runner.tick(present())
+    assert runner.skip(session_key(db.list_study_sessions()[0])) is False
+
+
+def test_skip_survives_a_restart(db):
+    queue_on(db)
+    db.add_study_session(session())
+    clock = FakeClock(datetime(2026, 12, 21, 16, 0))
+    runner = machine(db, clock)
+    runner.tick(present())
+    runner.skip(session_key(db.list_study_sessions()[0]))
+
+    restarted = machine(db, clock)
+    tick = restarted.tick(present())
+    assert tick.active is None  # nothing left today, and the skipped one is done
+
+
+def test_the_screen_offers_skip_only_on_the_queue(db):
+    db.add_study_session(session())
+    clock = FakeClock(datetime(2026, 12, 21, 15, 0))
+    snapshot_like = SimpleNamespace(
+        study_sessions=[item.to_dict() for item in db.list_study_sessions()],
+        study_activity={}, study_active=None, study_next=None,
+        study_sequential=False, study_sequence={},
+    )
+    view = sessions_view(snapshot_like, clock.local_now())
+    assert view.today[0].can_skip is False   # the queue is off: nothing to skip
+
+
 # ------------------------------------------------------------------ schema
 def test_the_schema_keeps_a_recorded_start_across_an_upgrade(tmp_path):
     """A profile written before this build gains the column, keeps its rows."""

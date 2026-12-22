@@ -251,6 +251,7 @@ class SequenceSlot:
     begun: bool
     reached: bool
     done: bool
+    skipped: bool = False
 
 
 def _day_sessions(sessions: list[StudySession], now: datetime,
@@ -299,8 +300,21 @@ def day_chain(sessions: list[StudySession], now: datetime,
         scheduled = _start_moment(session)
         earliest = max(scheduled, cursor) if cursor is not None else scheduled
         recorded = _moment(state.started_at)
+        skipped_at = _moment(state.skipped_at)
         begun = recorded is not None
         reached = earliest <= now
+        if skipped_at is not None:
+            # He skipped it: the sitting keeps its place in the plan and its own
+            # time on the screen, its window is simply over, and the queue
+            # carries on from the moment he skipped it.
+            starts = recorded or scheduled
+            ends = skipped_at
+            resume = max(scheduled, skipped_at)
+            slots.append(SequenceSlot(session=session, starts=starts, ends=ends,
+                                      begun=begun, reached=reached, done=True,
+                                      skipped=True))
+            cursor = resume
+            continue
         if begun:
             starts = recorded
         elif reached:
@@ -510,6 +524,27 @@ class StudySessionMachine:
             active.elapsed_seconds, self.pomodoro_config(),
             session_remaining_seconds=active.remaining_seconds,
         )
+
+    # ------------------------------------------------------------------ skip
+    def skip(self, key: str) -> bool:
+        """Take a sitting out of the queue: its time is spent, the next runs.
+
+        Nothing is deleted and the plan is untouched: the sitting keeps its
+        place and its record, it simply will not run, and the queue continues
+        from now. This is the way past a sitting he does not want to do.
+        """
+        if not self.sequential():
+            return False
+        state = self._db.get_study_state(key)
+        if state.skipped_at:
+            return False
+        now = self._clock.local_now().astimezone().replace(microsecond=0)
+        self._db.set_study_state(key, replace(state, skipped_at=now.isoformat()))
+        self._audit("STUDY_SESSION_SKIPPED", "info", f"{key}: skipped at {now:%H:%M}")
+        if self._key == key:
+            self._cancel_pending()
+            self._note_block(None)
+        return True
 
     # -------------------------------------------------------------- the wait
     def resume_break(self) -> bool:
@@ -750,7 +785,7 @@ class StudySessionMachine:
         for slot in day_chain(self.sessions(), now, states):
             key = session_key(slot.session)
             state = states.get(key)
-            if state is None or not state.started_at:
+            if state is None or not state.started_at or state.skipped_at:
                 continue
             if state.paused_since or state.break_ends_at:
                 # A pause or a wait is already giving this time back live.
@@ -792,7 +827,7 @@ class StudySessionMachine:
         for slot in day_chain(self.sessions(), now, states):
             key = session_key(slot.session)
             state = states.get(key)
-            if state is not None and state.started_at:
+            if state is not None and (state.started_at or state.skipped_at):
                 continue
             if not slot.reached:
                 return

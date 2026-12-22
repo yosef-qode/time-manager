@@ -23,7 +23,7 @@ from app.core.types import RuleState
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 _SCHEMA_SQL = (Path(__file__).with_name("schema.sql")).read_text(encoding="utf-8")
 
 # v4 (weekly limits): SQLite cannot relax a table CHECK in place, so an
@@ -121,6 +121,7 @@ CREATE TABLE IF NOT EXISTS study_pauses (
     break_ends_at  TEXT NULL,
     started_at     TEXT NULL,
     seen_at        TEXT NULL,
+    skipped_at     TEXT NULL,
     updated_at     TEXT NOT NULL
 );
 """
@@ -319,6 +320,8 @@ class Database:
             self._migrate_study_sequence()
         if current < 12:
             self._migrate_study_heartbeat()
+        if current < 13:
+            self._migrate_study_skip()
         if current < SCHEMA_VERSION:
             self._conn.execute(
                 "INSERT OR REPLACE INTO schema_version(version, applied_at) VALUES(?, ?)",
@@ -441,6 +444,21 @@ class Database:
             return
         log.info("Migrating the study pauses table to schema v12 (heartbeat).")
         self._conn.execute("ALTER TABLE study_pauses ADD COLUMN seen_at TEXT NULL")
+        self._conn.commit()
+
+    def _migrate_study_skip(self) -> None:
+        """v12 -> v13: remember a sitting he chose to skip.
+
+        Additive and idempotent: one nullable column. Absent means "not
+        skipped", which is what every sitting in every existing profile is.
+        """
+        assert self._conn is not None
+        columns = {row["name"] for row in self._conn.execute(
+            "PRAGMA table_info(study_pauses)")}
+        if "skipped_at" in columns:
+            return
+        log.info("Migrating the study pauses table to schema v13 (skip).")
+        self._conn.execute("ALTER TABLE study_pauses ADD COLUMN skipped_at TEXT NULL")
         self._conn.commit()
 
     def _migrate_study_plan_fingerprint(self) -> None:
@@ -1053,7 +1071,7 @@ class Database:
             ).fetchone()
             state = self.conn.execute(
                 """SELECT paused_seconds,paused_since,waited_seconds,break_ends_at,
-                          started_at,seen_at
+                          started_at,seen_at,skipped_at
                    FROM study_pauses WHERE session_key=?""", (str(old_key),),
             ).fetchone()
             if activity is not None:
@@ -1086,11 +1104,12 @@ class Database:
                     self.conn.execute(
                         """INSERT INTO study_pauses(session_key,paused_seconds,
                            paused_since,waited_seconds,break_ends_at,started_at,
-                           seen_at,updated_at)
-                           VALUES(?,?,?,?,?,?,?,?)""",
+                           seen_at,skipped_at,updated_at)
+                           VALUES(?,?,?,?,?,?,?,?,?)""",
                         (str(new_key), int(state["paused_seconds"]), state["paused_since"],
                          int(state["waited_seconds"]), state["break_ends_at"],
-                         state["started_at"], state["seen_at"], utcnow_iso()),
+                         state["started_at"], state["seen_at"], state["skipped_at"],
+                         utcnow_iso()),
                     )
                 self.conn.execute("DELETE FROM study_pauses WHERE session_key=?",
                                   (str(old_key),))
@@ -1103,7 +1122,7 @@ class Database:
         with self._lock:
             row = self.conn.execute(
                 """SELECT paused_seconds,paused_since,waited_seconds,break_ends_at,
-                          started_at,seen_at
+                          started_at,seen_at,skipped_at
                    FROM study_pauses WHERE session_key=?""",
                 (str(session_key),),
             ).fetchone()
@@ -1117,18 +1136,19 @@ class Database:
             self.conn.execute(
                 """INSERT INTO study_pauses(session_key,paused_seconds,paused_since,
                                             waited_seconds,break_ends_at,started_at,
-                                            seen_at,updated_at)
-                   VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(session_key) DO UPDATE SET
+                                            seen_at,skipped_at,updated_at)
+                   VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(session_key) DO UPDATE SET
                    paused_seconds=excluded.paused_seconds,
                    paused_since=excluded.paused_since,
                    waited_seconds=excluded.waited_seconds,
                    break_ends_at=excluded.break_ends_at,
                    started_at=excluded.started_at,
                    seen_at=excluded.seen_at,
+                   skipped_at=excluded.skipped_at,
                    updated_at=excluded.updated_at""",
                 (str(session_key), max(0, int(state.paused_seconds)), state.paused_since,
                  max(0, int(state.waited_seconds)), state.break_ends_at,
-                 state.started_at, state.seen_at, utcnow_iso()),
+                 state.started_at, state.seen_at, state.skipped_at, utcnow_iso()),
             )
             self.conn.commit()
 
@@ -1142,7 +1162,7 @@ class Database:
         with self._lock:
             rows = self.conn.execute(
                 """SELECT session_key,paused_seconds,paused_since,waited_seconds,
-                          break_ends_at,started_at,seen_at
+                          break_ends_at,started_at,seen_at,skipped_at
                    FROM study_pauses"""
             ).fetchall()
         return {str(row["session_key"]): _study_state(row) for row in rows}
@@ -1515,4 +1535,6 @@ def _study_state(row) -> StudyPauseState:
         started_at=(str(row["started_at"]) if "started_at" in keys and row["started_at"]
                     else None),
         seen_at=(str(row["seen_at"]) if "seen_at" in keys and row["seen_at"] else None),
+        skipped_at=(str(row["skipped_at"]) if "skipped_at" in keys and row["skipped_at"]
+                    else None),
     )
