@@ -21,6 +21,7 @@ from app.ui.qt.main_window import MainWindow
 from app.ui.qt.rule_editor import RuleDialog
 from app.ui.qt.extension_help import ExtensionHelpDialog
 from app.ui.qt.settings_dialog import SettingsDialog
+from app.ui.qt.sizing import centre_dialogs, centre_main_window
 from app.ui.qt.tray import QtNotifier, TrayController
 from app.ui.qt.tray_popup import TrayPopup
 
@@ -97,6 +98,11 @@ def run_gui(db_path: str | None = None, *, notifier_out: list | None = None) -> 
 
     window = MainWindow(service, tray=None,
                         autostart_tour=wants_first_run_tour(service))
+    # The first open lands in the middle of the screen; a profile that already
+    # remembers a position keeps it (see centre_main_window), and every dialog
+    # the app opens is centred on the screen of the window it belongs to.
+    centre_main_window(window, service.db)
+    centre_dialogs(app)
     tray = TrayController(window, service)
     notifier.tray = tray
     window.tray = tray
