@@ -47,6 +47,7 @@ from app.core.pause import PauseController
 from app.core.rules.engine import RuleEngine
 from app.core.rules.matcher import normalize_executable
 from app.core.rules.models import Rule
+from app.core.study.idle_prompt import IDLE_PROMPT_SECONDS
 from app.core.study.importer import ImportResult, import_study_plan
 from app.core.study.library import LibraryError, StudyLibrary
 from app.core.study.models import (
@@ -537,6 +538,10 @@ class AgentService:
                     getattr(self.bridge.browsers, "connected_count", lambda: 0)()
                 ),
             )
+            # The runner asks "still studying?" through this hook when a long
+            # quiet stretch earns it. The window sets it; with nobody to ask
+            # (the CLI, a test), the runner pauses as it always did.
+            self.study.quiet_asker = self._quiet_asker
             self.monitor.set_study_machine(self.study)
             # The browser learns the sitting's website list from the same tick
             # that drives everything else; it asks for a plain dict.
@@ -975,7 +980,8 @@ class AgentService:
         """How long nobody at the machine pauses a session. 0 turns it off."""
         if self.db is None:
             return 0
-        return max(0, int(self.db.get_setting("study_away_pause_seconds", 120) or 0))
+        return max(0, int(self.db.get_setting(
+            "study_away_pause_seconds", IDLE_PROMPT_SECONDS) or 0))
 
     def set_study_away_pause_seconds(self, seconds: int) -> None:
         if self.db is not None:
@@ -1076,6 +1082,26 @@ class AgentService:
             self.db.update_study_schedule(schedule)
         created, notes = self.sync_study_schedule(schedule)
         return schedule.id, created, notes
+
+    # ------------------------------------------------- the "still studying?" ask
+    #: Set by the window: called with (active, quiet_seconds) from the monitor
+    #: thread, so an implementation must hand off to the UI thread itself.
+    on_quiet_prompt = None
+
+    def _quiet_asker(self, active, quiet_seconds: int) -> None:
+        hook = self.on_quiet_prompt
+        if hook is None:
+            return
+        try:
+            hook(active, quiet_seconds)
+        except Exception:  # noqa: BLE001 - asking must never stop the tick
+            log.exception("Could not ask whether he is still studying.")
+
+    def quiet_answered(self, *, keep_going: bool) -> bool:
+        """The answer to the question, from the window."""
+        if self.study is None:
+            return False
+        return self.study.quiet_answered(keep_going=keep_going)
 
     def study_book_for(self, subject: str, chosen: str | None = None) -> tuple[str, tuple[str, ...]]:
         """The book a subject's sittings open, and what it may replace.

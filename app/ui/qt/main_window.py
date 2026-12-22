@@ -70,6 +70,9 @@ class MainWindow(QMainWindow):
     update_offer = Signal(object)
     update_staged = Signal(object)
     update_failed = Signal(str)
+    #: The runner asks "still studying?" from the monitor thread; this carries
+    #: the question to the UI thread, which is the only place a dialog may open.
+    quiet_prompt_requested = Signal(object, int)
 
     """Thin view over `AgentService.snapshot()`.
 
@@ -359,7 +362,12 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self.reports)
 
         self.sessions = SessionsPage()
+        self._still_studying: object | None = None
+        self.quiet_prompt_requested.connect(self._show_still_studying)
+        self.service.on_quiet_prompt = (
+            lambda active, quiet: self.quiet_prompt_requested.emit(active, quiet))
         self.sessions.import_requested.connect(self._import_study_plan)
+        self.sessions.plans_requested.connect(self._manage_study_plans)
         self.sessions.continue_requested.connect(self._continue_study_break)
         self.sessions.edit_requested.connect(self._edit_study_session)
         self.sessions.delete_requested.connect(self._delete_study_session)
@@ -507,6 +515,41 @@ class MainWindow(QMainWindow):
     def refresh_sessions(self) -> None:
         """Rebuild the study sessions screen from the stored plan."""
         self.sessions.refresh(self.service.snapshot(), self.service.clock.local_now())
+
+    def _show_still_studying(self, active, quiet_seconds: int) -> None:
+        """A long quiet stretch: ask, on the UI thread, once.
+
+        Unanswered means pause: the prompt closes itself after a minute and
+        `accepted_by_user` stays false, which is the same answer as "Pause now".
+        """
+        from app.ui.qt.still_studying import StillStudyingPrompt
+
+        if self._still_studying is not None:
+            return
+        minutes = max(1, int(quiet_seconds) // 60)
+        prompt = StillStudyingPrompt(quiet_minutes=minutes, parent=self)
+        self._still_studying = prompt
+        try:
+            prompt.exec()
+        finally:
+            self._still_studying = None
+            prompt.close()
+        self.service.quiet_answered(keep_going=prompt.accepted_by_user)
+
+    def _manage_study_plans(self) -> None:
+        """The plans behind the sittings: give one its book, or delete it.
+
+        The dialog's own `changed` signal is wired to `refresh_sessions`: a
+        deleted plan takes its future sittings with it, and a screen that did
+        not re-read them would keep showing sittings that no longer exist.
+        """
+        from app.ui.qt.manage_plans import ManagePlansDialog
+
+        today = self.service.clock.local_now().date().isoformat()
+        dialog = ManagePlansDialog(self.service, today=today, parent=self)
+        dialog.changed.connect(self.refresh_sessions)
+        dialog.exec()
+        dialog.close()
 
     def _edit_study_session(self, session_id: int) -> None:
         """Change one imported sitting in place: same row, marked as changed."""

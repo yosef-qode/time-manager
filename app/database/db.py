@@ -18,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 from app.core.rules.models import Rule
+from app.core.study.idle_prompt import IDLE_PROMPT_SECONDS
 from app.core.study.models import StudyPauseState, StudySchedule, StudySession
 from app.core.timeutils import local_day_str, monotonic, utcnow_iso
 from app.core.types import RuleState
@@ -223,7 +224,10 @@ DEFAULT_SETTINGS: dict[str, object] = {
     # Away from the machine for this long during a session, and the session
     # pauses: its remaining time freezes and its allow-list releases. 0 = the
     # session runs straight through, whatever the focus signals say.
-    "study_away_pause_seconds": 120,
+    # Ten minutes of real quiet before a sitting pauses, owned by
+    # app.core.study.idle_prompt so the seeded default, the runner and the
+    # "still studying?" question cannot drift apart.
+    "study_away_pause_seconds": IDLE_PROMPT_SECONDS,
     # Pomodoro inside a session. A preset decides the split; `custom` reads the
     # two numbers he typed. Off means the session runs straight through.
     "study_pomodoro_enabled": True,

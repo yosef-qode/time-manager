@@ -66,6 +66,9 @@ def db(tmp_path):
 
 
 def machine(db, clock, **kwargs):
+    # The shipped away rule is ten minutes; these tests exercise the mechanics
+    # with a two-minute one, so they pin it rather than inherit a default.
+    kwargs.setdefault("away_pause_seconds", 120)
     controller = kwargs.pop("controller", None) or FakeController()
     return StudySessionMachine(
         db, clock,

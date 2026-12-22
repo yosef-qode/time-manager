@@ -300,6 +300,7 @@ class SessionsPage(QWidget):
     """The screen behind the sidebar's Study sessions item."""
 
     import_requested = Signal()
+    plans_requested = Signal()
     delete_requested = Signal(int)
     edit_requested = Signal(int)
     skip_requested = Signal(int)
@@ -326,6 +327,14 @@ class SessionsPage(QWidget):
         self.import_button.setCursor(Qt.PointingHandCursor)
         self.import_button.clicked.connect(self.import_requested.emit)
         header.addWidget(self.import_button, 0, Qt.AlignTop)
+        # The plans behind the sittings: where a plan gets its book, and
+        # where one is deleted. Next to Import because that is where a plan
+        # comes from in the first place.
+        self.plans_button = QPushButton(tr("plans.title"))
+        self.plans_button.setObjectName("Ghost")
+        self.plans_button.setCursor(Qt.PointingHandCursor)
+        self.plans_button.clicked.connect(self.plans_requested.emit)
+        header.addWidget(self.plans_button, 0, Qt.AlignTop)
         outer.addLayout(header)
 
         self.banner = QFrame()
@@ -451,6 +460,7 @@ class SessionsPage(QWidget):
         self.title_label.setText(tr("study.title"))
         self.subtitle.setText(tr("study.subtitle"))
         self.import_button.setText(tr("study.import"))
+        self.plans_button.setText(tr("plans.title"))
         for key, panel in self.panels.items():
             panel.title_label.setText(tr(f"study.group_{key}").upper())
         self.empty.set_texts(tr("study.empty"), tr("study.import"))

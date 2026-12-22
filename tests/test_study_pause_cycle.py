@@ -110,8 +110,15 @@ def db(tmp_path):
     d.close()
 
 
-def machine(db, clock, notifier=None, controller=None, away_seconds=None,
+def machine(db, clock, notifier=None, controller=None, away_seconds=120,
             block=False):
+    """A machine with a two-minute away rule pinned for these tests.
+
+    The shipped default is ten minutes now (app/core/study/idle_prompt), and
+    these tests are about the pause mechanics rather than about the number, so
+    they say which rule they are exercising instead of inheriting a default
+    that can move under them.
+    """
     return StudySessionMachine(
         db, clock,
         policy=AllowlistPolicy(self_pid=999),
@@ -137,7 +144,7 @@ def test_away_long_enough_pauses_and_the_time_stops(db):
 
     clock.advance(60)
     runner.tick(present())
-    clock.advance(130)  # nobody there past the two-minute default
+    clock.advance(130)  # nobody there past this machine's two-minute rule
     paused = runner.tick(away())
     assert paused.pause_started is True
     assert "STUDY_SESSION_PAUSED" in audit_kinds(db)
@@ -430,3 +437,78 @@ def test_a_split_must_be_sensible():
     assert split_problems(30, 5, shortest_session_seconds=1200)[0] == (
         "work", "study.pomodoro.work_over_session")
     assert split_problems(30, 5, shortest_session_seconds=3600) == []
+
+
+# ------------------------------------------------- the "still studying?" ask
+def test_the_runner_asks_before_it_takes_the_time_away(db):
+    """Ten minutes of quiet earns a question, not an instant pause."""
+    db.add_study_session(session())
+    clock = FakeClock(datetime(2026, 12, 21, 16, 0))
+    runner = machine(db, clock, away_seconds=600)
+    asked: list[int] = []
+    runner.quiet_asker = lambda active, quiet: asked.append(quiet)
+
+    runner.tick(present())
+    clock.advance(60)
+    runner.tick(present())
+    clock.advance(610)
+    asked_tick = runner.tick(away())
+    assert asked == [600]
+    assert asked_tick.pause_started is False
+    assert asked_tick.active is not None and asked_tick.active.paused is False
+
+    # No answer: the next full quiet stretch pauses, and he is not asked twice
+    # for the same stretch.
+    clock.advance(610)
+    paused = runner.tick(away())
+    assert paused.pause_started is True
+    assert asked == [600]
+    assert "STUDY_SESSION_PAUSED" in audit_kinds(db)
+
+
+def test_coming_back_earns_a_fresh_question(db):
+    db.add_study_session(session())
+    clock = FakeClock(datetime(2026, 12, 21, 16, 0))
+    runner = machine(db, clock, away_seconds=600)
+    asked: list[int] = []
+    runner.quiet_asker = lambda active, quiet: asked.append(quiet)
+
+    runner.tick(present())
+    clock.advance(60)
+    runner.tick(present())
+    clock.advance(610)
+    runner.tick(away())
+    assert len(asked) == 1
+
+    clock.advance(30)
+    runner.tick(present())          # he is back
+    clock.advance(610)
+    runner.tick(away())
+    assert len(asked) == 2
+
+
+def test_answering_yes_gives_the_sitting_its_time_back(db):
+    db.add_study_session(session())
+    clock = FakeClock(datetime(2026, 12, 21, 16, 0))
+    runner = machine(db, clock, away_seconds=600)
+    runner.tick(present())
+    clock.advance(60)
+    runner.tick(present())
+    clock.advance(610)
+    runner.tick(away())
+    assert runner.quiet_answered(keep_going=True) is True
+    held = runner.tick(away())
+    assert held.pause_started is False
+
+
+def test_answering_no_pauses_where_it_stands(db):
+    db.add_study_session(session())
+    clock = FakeClock(datetime(2026, 12, 21, 16, 0))
+    runner = machine(db, clock, away_seconds=600)
+    runner.tick(present())
+    clock.advance(60)
+    runner.tick(present())
+    assert runner.quiet_answered(keep_going=False) is True
+    held = runner.tick(away())
+    assert held.active is not None and held.active.paused is True
+    assert "STUDY_SESSION_PAUSED" in audit_kinds(db)

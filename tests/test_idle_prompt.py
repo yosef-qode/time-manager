@@ -69,3 +69,43 @@ def test_answering_yes_keeps_the_sitting_running(qapp):
         assert prompt.result() == 1  # accepted
     finally:
         prompt.close()
+
+
+def _service(tmp_path):
+    from app.core.clock import FakeClock
+    from app.service import AgentService
+    from app.testing.fakes import FakeProcessController
+    service = AgentService(tmp_path / "tm.db", clock=FakeClock(),
+                           source=FakeProcessController(None))
+    service.start_background()
+    return service
+
+
+def test_the_service_hands_the_question_to_whoever_is_listening(qapp, tmp_path):
+    service = _service(tmp_path)
+    try:
+        seen = []
+        service.on_quiet_prompt = lambda active, quiet: seen.append(quiet)
+        service._quiet_asker(object(), 600)
+        assert seen == [600]
+        # Nobody listening: the asker must stay silent, not raise, because the
+        # runner then falls back to pausing on its own.
+        service.on_quiet_prompt = None
+        service._quiet_asker(object(), 600)
+    finally:
+        service.stop()
+
+
+def test_the_window_registers_itself_as_the_asker(qapp, tmp_path):
+    from app.ui.qt.main_window import MainWindow
+
+    service = _service(tmp_path)
+    try:
+        window = MainWindow(service, tray=None)
+        try:
+            assert service.on_quiet_prompt is not None
+            assert window._still_studying is None
+        finally:
+            window.close()
+    finally:
+        service.stop()

@@ -45,6 +45,7 @@ from enum import Enum
 from app.core.clock import Clock
 from app.core.enforcement.closer import ProcessCloser
 from app.core.monitoring.processes import ProcessInfo, SystemSnapshot
+from app.core.study.idle_prompt import IDLE_PROMPT_SECONDS, idle_decision
 from app.core.study.activity import (
     ActivityTotals,
     StudyActivity,
@@ -426,6 +427,13 @@ class StudySessionMachine:
         self._presence = max(30, int(presence_seconds))
         self._flush_every = max(1, int(activity_flush_seconds))
         self._pause_after = away_pause_seconds  # None = read the setting
+        #: Asked once per quiet stretch: set when the question goes out,
+        #: cleared the moment he touches the machine again.
+        self._quiet_asked = False
+        #: Called with (active, quiet_seconds) when a long quiet stretch
+        #: earns the question. None means nobody can ask, so the runner
+        #: pauses as it always did.
+        self.quiet_asker = None
         #: None = read `study_mode` from the database on every tick, so a change
         #: in Settings takes effect on the next tick instead of at the next
         #: start. Tests pin it by passing a mode.
@@ -494,9 +502,17 @@ class StudySessionMachine:
         return PomodoroConfig.from_settings(self._db.get_setting)
 
     def pause_after_seconds(self) -> int:
+        """How long nobody at the machine pauses a sitting; 0 turns it off.
+
+        The default lives in one place - `app.core.study.idle_prompt` - so the
+        number the runner uses and the number the prompt is built around cannot
+        drift apart. It used to be written here and in the service, two copies
+        of 120 that had to be changed together or not at all.
+        """
         if self._pause_after is not None:
             return max(0, int(self._pause_after))
-        return max(0, int(self._db.get_setting("study_away_pause_seconds", 120) or 0))
+        return max(0, int(self._db.get_setting(
+            "study_away_pause_seconds", IDLE_PROMPT_SECONDS) or 0))
 
     def sequential(self) -> bool:
         """Whether sittings run as a queue instead of against clock windows."""
@@ -524,6 +540,27 @@ class StudySessionMachine:
             active.elapsed_seconds, self.pomodoro_config(),
             session_remaining_seconds=active.remaining_seconds,
         )
+
+    # ------------------------------------------------------- the quiet question
+    def quiet_answered(self, *, keep_going: bool, now: datetime | None = None) -> bool:
+        """The answer to "still studying?".
+
+        "Yes" gives the sitting its time back and starts a fresh quiet stretch,
+        so the question comes again only after another full one. "No" pauses it
+        where it is, which is the same pause the timer would have made: nothing
+        is lost, and it resumes when he is back.
+        """
+        now = now or self._clock.local_now().astimezone()
+        active = active_session(self.sessions(), now, self.states())
+        if active is None:
+            return False
+        if keep_going:
+            self._away_seconds = 0.0
+            self._quiet_asked = True
+            return True
+        self._pause(active, now)
+        self._away_seconds = 0.0
+        return True
 
     # ------------------------------------------------------------------ skip
     def skip(self, key: str) -> bool:
@@ -672,7 +709,23 @@ class StudySessionMachine:
         elif pause_after > 0 and (interval is None or interval.is_work):
             if activity == StudyActivity.AWAY:
                 self._away_seconds += delta
-                if self._away_seconds >= pause_after:
+                decision = idle_decision(
+                    idle_seconds=self._away_seconds,
+                    sitting_elapsed_seconds=active.elapsed_seconds,
+                    prompt_after_seconds=pause_after,
+                    already_asked=self._quiet_asked,
+                )
+                if decision.reason == "quiet" and self.quiet_asker is not None:
+                    # Ask before taking his time away. The clock restarts, so
+                    # an unanswered question pauses on the next full stretch
+                    # rather than instantly, and the question is not repeated.
+                    self._quiet_asked = True
+                    self._away_seconds = 0.0
+                    try:
+                        self.quiet_asker(active, pause_after)
+                    except Exception:  # noqa: BLE001 - asking must not kill the tick
+                        log.exception("Could not ask whether he is still studying.")
+                elif self._away_seconds >= pause_after:
                     self._pause(active, now)
                     pause_started = True
                     self._away_seconds = 0.0
@@ -681,6 +734,8 @@ class StudySessionMachine:
                     active = active_session(self.sessions(), now, self.states()) or active
             else:
                 self._away_seconds = 0.0
+                # He is back: the next quiet stretch earns its own question.
+                self._quiet_asked = False
 
         if active.waiting:
             phase = SessionPhase.WAITING

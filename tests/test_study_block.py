@@ -76,9 +76,12 @@ def db(tmp_path):
     d.close()
 
 
-def machine(db, clock, controller=None, block=True):
+def machine(db, clock, controller=None, block=True, away_seconds=120):
+    # The shipped away rule is ten minutes; these tests exercise enforcement
+    # with a two-minute one, so they pin it rather than inherit a default.
     return StudySessionMachine(
         db, clock,
+        away_pause_seconds=away_seconds,
         policy=AllowlistPolicy(
             self_pid=999,
             # What the agent always allows: the way back must stay open.
