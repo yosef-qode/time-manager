@@ -1379,6 +1379,15 @@ class AgentService:
             return False
         return self.db.delete_study_session(session_id)
 
+    def skip_study_session(self, session_id: int) -> bool:
+        """Skip one sitting in the queue: it will not run, the next one does."""
+        if self.study is None:
+            return False
+        for session in self.study.sessions():
+            if session.id == session_id:
+                return self.study.skip(session_key(session))
+        return False
+
     def set_rule_enabled(self, rule_id: int, enabled: bool) -> None:
         assert self.db is not None
         rule = self.db.get_rule(rule_id)
@@ -1538,6 +1547,7 @@ class AgentService:
                             "ends_at": slot.ends.strftime("%H:%M"),
                             "begun": slot.begun,
                             "done": slot.done,
+                            "skipped": slot.skipped,
                         }
                         for slot in day_chain(enabled, now_local, pauses)
                         if slot.session.id is not None
