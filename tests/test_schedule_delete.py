@@ -78,3 +78,47 @@ def test_the_dialog_offers_delete_and_cancel_and_cancels_by_default(qapp, db):
         assert dialog.delete_button.text()
     finally:
         dialog.close()
+
+
+def test_a_plans_book_is_copied_into_the_library_without_taking_over_the_subject(qapp, tmp_path, monkeypatch):
+    """Choosing a book for a plan is not choosing it for every sitting."""
+    from app.core.study.models import StudySchedule
+    from app.service import AgentService
+    from app.core.clock import FakeClock
+    from app.testing.fakes import FakeProcessController
+    from app.ui.qt.session_editor import BookPicker
+
+    source = tmp_path / "logic.pdf"
+    source.write_bytes(_a_small_pdf())
+
+    service = AgentService(tmp_path / "tm.db", clock=FakeClock(),
+                           source=FakeProcessController(None))
+    service.start_background()
+    try:
+        picker = BookPicker(service)
+        monkeypatch.setattr(
+            "app.ui.qt.session_editor.QFileDialog.getOpenFileName",
+            staticmethod(lambda *a, **k: (str(source), "")),
+        )
+        schedule = StudySchedule(
+            subject="منطق", name="مراجعة", start_time="18:00", duration_seconds=3600,
+            recurrence="WEEKLY", weekdays=(1,), start_date="2026-12-21",
+        )
+        updated = picker.choose_for_schedule(schedule)
+        assert updated is not None and updated.pdf_path
+        assert updated.pdf_path.endswith(".pdf")
+        # The subject's own book is untouched: nothing was remembered for it.
+        assert service.db.get_study_file("منطق") is None
+        # Cancelling changes nothing.
+        monkeypatch.setattr(
+            "app.ui.qt.session_editor.QFileDialog.getOpenFileName",
+            staticmethod(lambda *a, **k: ("", "")),
+        )
+        assert picker.choose_for_schedule(schedule) is None
+    finally:
+        service.stop()
+
+
+def _a_small_pdf() -> bytes:
+    return (b"%PDF-1.4\\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\\n"
+            b"2 0 obj<</Type/Pages/Count 0/Kids[]>>endobj\\ntrailer<</Root 1 0 R>>\\n%%EOF")

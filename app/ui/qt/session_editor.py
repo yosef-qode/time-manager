@@ -70,6 +70,36 @@ class BookPicker:
             return ""
         return self._service.set_study_file(subject, path, "")
 
+    def choose_copy(self, parent=None) -> str:
+        """Ask for a PDF and put it in the library; "" when cancelled.
+
+        The copy, not the subject's book: a plan's book belongs to the plan.
+        Two subjects may share one plan's book, and picking a book for a plan
+        must not silently become every sitting's book for that subject. The
+        file is copied into the library all the same, so the plan keeps working
+        if he moves or deletes the original.
+        """
+        path, _ = QFileDialog.getOpenFileName(
+            parent, tr("study.title"), str(Path.home()), "PDF (*.pdf)",
+        )
+        if not path:
+            return ""
+        copy = self._service.study_library().import_pdf(path)
+        return str(copy.path)
+
+    def choose_for_schedule(self, schedule, parent=None):
+        """The same schedule with its book chosen; None when he cancelled.
+
+        Returns a new `StudySchedule` rather than saving it: the caller owns the
+        save, so this stays a dialog helper and not a hidden write.
+        """
+        from dataclasses import replace
+
+        chosen = self.choose_copy(parent=parent)
+        if not chosen:
+            return None
+        return replace(schedule, pdf_path=chosen)
+
 
 class SessionEditDialog(QDialog):
     """Time, length, name and allowed apps of one imported sitting."""
