@@ -161,6 +161,9 @@ class RuleRow:
     progress: float  # 0..1 (daily)
     is_website: bool
     paused: bool = False
+    #: The normalized domain for a website rule: what actually decides
+    #: behaviour, and what the card title and the favicon path must use.
+    domain: str = ""
     #: The row is titled by what is actually limited (the domain or the exe),
     #: with the rule's own name under it, the way the dashboard mockup reads.
     title: str = ""
@@ -239,7 +242,9 @@ def rule_rows(snapshot, now: datetime | None = None) -> list[RuleRow]:
             progress=status.used_ratio,
             is_website=rule.type == RuleType.WEBSITE,
             paused=paused_rule,
-            title=rule.target or rule.name,
+            domain=(rule.domain or "") if rule.type == RuleType.WEBSITE else "",
+            title=((rule.domain or rule.target) if rule.type == RuleType.WEBSITE
+                   else rule.target) or rule.name,
             used_yesterday_seconds=yesterday.get(rule.id),
             used_week_seconds=int(week.get(rule.id or 0, 0)),
             week_text=(

@@ -1149,7 +1149,10 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _icon_key(row) -> str:
         prefix = "web" if row.is_website else "exe"
-        return f"{prefix}:{(row.target or row.name).lower()}"
+        # For a website the domain is the identity: target may still be a URL
+        # typed by hand, and a URL built into the favicon path 404s.
+        name = (getattr(row, "domain", "") or row.target or row.name)
+        return f"{prefix}:{name.lower()}"
 
     def _apply_icons(self, rows, snapshot) -> None:
         """Paint each row's real icon when the target has one.
@@ -1167,13 +1170,15 @@ class MainWindow(QMainWindow):
             key = self._icon_key(row)
             pixmap = self.icons.get(key)
             if pixmap is None and row.is_website:
-                data_url = web_icons.get(row.target) or web_icons.get(row.name.lower())
+                site = getattr(row, "domain", "") or row.target or row.name
+                data_url = (web_icons.get(site) or web_icons.get(row.target)
+                            or web_icons.get(row.name.lower()))
                 if data_url:
                     pixmap = self.icons.store_data_url(key, data_url)
                 else:
                     # Nothing from the browser: ask the site itself, in the
                     # background. The letter avatar stays until it lands.
-                    self.favicons.request(key, (row.target or row.name).lower())
+                    self.favicons.request(key, site.lower())
             elif pixmap is None:
                 pixmap = self._executable_icon(row)
             if pixmap is not None:

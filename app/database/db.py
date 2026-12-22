@@ -26,7 +26,7 @@ from app.core.types import RuleState
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 _SCHEMA_SQL = (Path(__file__).with_name("schema.sql")).read_text(encoding="utf-8")
 
 # v4 (weekly limits): SQLite cannot relax a table CHECK in place, so an
@@ -340,12 +340,59 @@ class Database:
             self._migrate_study_schedule_book()
         if current < 15:
             self._migrate_study_exclusions()
+        if current < 16:
+            self._migrate_website_targets()
         self._migrate_away_pause_default()
         self._migrate_default_font()
         if current < SCHEMA_VERSION:
             self._conn.execute(
                 "INSERT OR REPLACE INTO schema_version(version, applied_at) VALUES(?, ?)",
                 (SCHEMA_VERSION, utcnow_iso()),
+            )
+        self._conn.commit()
+
+    def _migrate_website_targets(self) -> None:
+        """v15 -> v16: a website rule's target is its domain, not the URL typed.
+
+        `Rule.validate()` normalizes `domain` and leaves `target` as it was
+        typed, so a rule made from "https://www.reddit.com/" kept the URL in
+        target. The card title and the favicon path are both built from target,
+        which is why the icon asked for https://https://www.reddit.com/... and
+        the card stayed on its letter. Only WEBSITE rules whose target parses as
+        a URL and whose normalized form differs are touched; application and
+        game rules are never rewritten. What it changed is logged line by line.
+        """
+        assert self._conn is not None
+        from app.core.rules.matcher import normalize_domain
+
+        rows = self._conn.execute(
+            "SELECT id,name,target FROM rules WHERE type='WEBSITE'"
+        ).fetchall()
+        changes: list[tuple[int, str, str]] = []
+        for row in rows:
+            target = str(row["target"] or "")
+            if "://" not in target and "/" not in target:
+                continue          # already a bare domain: nothing to normalize
+            try:
+                normalized = normalize_domain(target)
+            except ValueError:
+                continue          # unparseable: leave it exactly as it is
+            if normalized and normalized != target:
+                changes.append((int(row["id"]), target, normalized))
+        if not changes:
+            return
+        # This writes his data on disk, so the file is copied first, in the
+        # same place the app's own Back up now puts it.
+        try:
+            self.backup(self.path.parent / "backups")
+        except Exception:  # noqa: BLE001 - a backup failure must not block a fix
+            log.warning("Could not back up before rewriting rule targets.",
+                        exc_info=True)
+        for rule_id, before, after in changes:
+            log.info("Rule %s: target %r -> %r", rule_id, before, after)
+            self._conn.execute(
+                "UPDATE rules SET target=?, updated_at=? WHERE id=?",
+                (after, utcnow_iso(), rule_id),
             )
         self._conn.commit()
 
