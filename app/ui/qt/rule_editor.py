@@ -89,8 +89,8 @@ class RuleDialog(QDialog):
         self.setMinimumSize(480, 320)
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(16, 16, 16, 12)
-        outer.setSpacing(12)
+        outer.setContentsMargins(14, 12, 14, 10)
+        outer.setSpacing(6)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -98,7 +98,7 @@ class RuleDialog(QDialog):
         content = QWidget()
         form_column = QVBoxLayout(content)
         form_column.setContentsMargins(0, 0, 0, 0)
-        form_column.setSpacing(12)
+        form_column.setSpacing(6)
         scroll.setWidget(content)
         self._scroll = scroll
         self._content = content
@@ -107,7 +107,8 @@ class RuleDialog(QDialog):
         # ------------------------------------------------------------- basics
         basics = QGroupBox(tr("re.group_basics"))
         form = QFormLayout(basics)
-        form.setSpacing(8)
+        form.setSpacing(6)
+        form.setVerticalSpacing(5)
 
         self.name = QLineEdit(rule.name if rule else "")
         self.name.setPlaceholderText(tr("re.name_placeholder"))
@@ -160,7 +161,8 @@ class RuleDialog(QDialog):
         # ------------------------------------------------------------- limits
         limits = QGroupBox(tr("re.group_limits"))
         form2 = QFormLayout(limits)
-        form2.setSpacing(8)
+        form2.setSpacing(6)
+        form2.setVerticalSpacing(5)
 
         self.daily_enabled = QCheckBox(tr("re.daily"))
         self.daily_minutes = plain_field(QSpinBox())
