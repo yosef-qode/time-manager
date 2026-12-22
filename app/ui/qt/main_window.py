@@ -275,12 +275,13 @@ class MainWindow(QMainWindow):
         update_row.addWidget(self.update_label, 1)
         self.update_button = QPushButton(tr("update.download"))
         self.update_button.setObjectName("Ghost")
-        self.update_button.clicked.connect(self._download_update)
+        self.update_button.clicked.connect(self._update_button_pressed)
         update_row.addWidget(self.update_button)
         self.update_bar.setVisible(False)
         outer.addWidget(self.update_bar)
         self._pending_update: update.ReleaseInfo | None = None
         self._update_state = ""
+        self._update_version = ""
         self.update_offer.connect(self._show_update_offer)
         self.update_staged.connect(self._finish_update)
         self.update_failed.connect(self._fail_update)
@@ -886,6 +887,13 @@ class MainWindow(QMainWindow):
         self.update_button.setEnabled(True)
         self.update_bar.setVisible(True)
 
+    def _update_button_pressed(self) -> None:
+        """One button, two jobs: download the update, then restart into it."""
+        if self._update_state == "ready":
+            self._restart_into_update()
+            return
+        self._download_update()
+
     def _download_update(self) -> None:
         """Fetch and unpack the update only after he asks for it."""
         info = self._pending_update
@@ -917,9 +925,77 @@ class MainWindow(QMainWindow):
     def _finish_update(self, info: object) -> None:
         version = getattr(info, "version", "")
         self._update_state = "ready"
+        self._update_version = version
         self.update_label.setText(tr("update.ready", version=version))
-        self.update_button.setVisible(False)
+        # The button becomes the restart: the build on disk is already the new
+        # one, and quitting by hand to reach it is the thing he complained about.
+        self.update_button.setText(tr("update.restart"))
+        self.update_button.setVisible(True)
+        self._update_restart_enabled()
         self.update_bar.setVisible(True)
+
+    def _study_is_running(self) -> bool:
+        """Is a sitting running right now, which a restart would cut short?"""
+        try:
+            snapshot = self.service.snapshot()
+        except Exception:  # noqa: BLE001 - never block an update on a snapshot
+            return False
+        return isinstance(getattr(snapshot, "study_active", None), dict)
+
+    def _update_restart_enabled(self) -> None:
+        """Refuse to restart under a running sitting, and say why.
+
+        A restart kills this process, so it would end the sitting where it
+        stands: the time up to now is kept, but the sitting is over and its
+        window is gone. That is not a thing to do to him without asking, so the
+        button is off while one runs and says what it is waiting for.
+        """
+        running = self._study_is_running()
+        self.update_button.setEnabled(not running)
+        self.update_button.setToolTip(
+            tr("update.restart_wait") if running else tr("update.restart_hint"))
+
+    def _restart_into_update(self) -> None:
+        """Start the staged build - the new exe on disk - and leave this one.
+
+        Nothing is carried across: the staged build reads the same profile, so
+        settings, the plan, the page he stopped at and the queue all come back.
+        What does not come back is anything held only in this process, which is
+        why the sitting check above exists and why the timer is stopped first.
+        """
+        if self._update_state != "ready":
+            return
+        if self._study_is_running():
+            return
+        from app.core import update
+
+        staged = update.staged_launch_target(__version__)
+        if staged is None:
+            self.update_label.setText(tr("update.failed"))
+            self._update_state = "failed"
+            return
+        exe = next((staged / name for name in ("TimeManagerTray.exe", "TimeManager.exe")
+                    if (staged / name).is_file()), None)
+        if exe is None:
+            self.update_label.setText(tr("update.failed"))
+            self._update_state = "failed"
+            return
+        try:
+            import subprocess
+
+            from app.windows.spawn import no_window_kwargs
+
+            subprocess.Popen([str(exe)], cwd=str(staged), **no_window_kwargs())
+        except OSError:
+            log.warning("Could not start the updated build.", exc_info=True)
+            self.update_label.setText(tr("update.failed"))
+            self._update_state = "failed"
+            return
+        # Leave cleanly: the same quit path a menu exit takes, so the service
+        # flushes what it holds before this process ends.
+        from PySide6.QtWidgets import QApplication
+
+        QApplication.instance().quit()
 
     def _fail_update(self, message: str) -> None:
         log.warning("update download failed: %s", message)

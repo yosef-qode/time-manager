@@ -297,7 +297,10 @@ def _start_staged_build_if_newer() -> bool:
         if not exe.is_file():
             continue
         try:
-            child = subprocess.Popen([str(exe)], cwd=str(staged))
+            from app.windows.spawn import no_window_kwargs
+
+            child = subprocess.Popen([str(exe)], cwd=str(staged),
+                                     **no_window_kwargs())
         except OSError:
             continue
         deadline = time.monotonic() + 4.0

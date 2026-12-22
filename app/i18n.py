@@ -607,6 +607,9 @@ EN: dict[str, str] = {
     "update.download": "Download",
     "update.downloading": "Downloading the update...",
     "update.ready": "Version {version} is ready. It opens the next time you start Time Manager.",
+    "update.restart": "Restart to finish",
+    "update.restart_hint": "Closes this build and opens the one already downloaded.",
+    "update.restart_wait": "A sitting is running. Restarting now would end it where it stands, so this waits until it finishes.",
     "update.failed": "The update could not be downloaded. Try again later.",
     # ------------------------------------------------------- study sessions
     "nav.sessions": "Study sessions",
@@ -1270,6 +1273,9 @@ AR: dict[str, str] = {
     "update.download": "تنزيل",
     "update.downloading": "جارٍ تنزيل التحديث...",
     "update.ready": "الإصدار {version} جاهز، وسيعمل في المرة القادمة التي تفتح فيها التطبيق.",
+    "update.restart": "أعد التشغيل عشان تخلص",
+    "update.restart_hint": "بيقفل النسخة دي ويفتح النسخة اللي اتنزلت خلاص.",
+    "update.restart_wait": "فيه جلسة شغالة. إعادة التشغيل دلوقتي هتوقفها مكانها، فده مستني لحد ما تخلص.",
     "update.failed": "تعذّر تنزيل التحديث. حاول مرة أخرى لاحقًا.",
     # ------------------------------------------------------- study sessions
     "nav.sessions": "جلسات المذاكرة",

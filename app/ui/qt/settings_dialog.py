@@ -382,6 +382,7 @@ class SettingsDialog(QDialog):
         self.protect_box = QGroupBox()
         protect_form = _form(self.protect_box)
         self.watchdog = QCheckBox()
+        self._watchdog_initial = self.watchdog.isChecked()
         self.watchdog.setChecked(bool(service.settings.strict_watchdog))
         self.watchdog.setEnabled(service.watchdog.available)
         protect_form.addRow("", self.watchdog)
@@ -758,8 +759,14 @@ class SettingsDialog(QDialog):
 
         # Watchdog: install/remove the scheduled task immediately and say so.
         watchdog_note = ""
-        if self.watchdog.isEnabled():
+        # Only when the choice actually changed: `set_watchdog_enabled` runs
+        # schtasks.exe, and a save that changed nothing else must not start a
+        # process for it. This is the other half of the black-window fix - the
+        # flag keeps the window hidden, and this stops the spawn happening at
+        # all for a save that did not touch the watchdog.
+        if self.watchdog.isEnabled() and self.watchdog.isChecked() != self._watchdog_initial:
             result = self.service.set_watchdog_enabled(self.watchdog.isChecked())
+            self._watchdog_initial = self.watchdog.isChecked()
             if not result.ok and result.action not in ("NOT_PRESENT",):
                 watchdog_note = tr("set.watchdog_note", action=result.action.lower(),
                                    detail=result.detail)

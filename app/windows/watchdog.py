@@ -27,6 +27,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import Callable
 
+from app.windows.spawn import no_window_kwargs
 from app.windows.startup import launch_command
 
 log = logging.getLogger(__name__)
@@ -39,8 +40,11 @@ Runner = Callable[[list[str]], tuple[int, str, str]]
 
 
 def _subprocess_runner(cmd: list[str]) -> tuple[int, str, str]:
+    # `schtasks.exe` is a console program: without CREATE_NO_WINDOW every call
+    # flashes a black window, and the settings dialog calls this on every save.
     proc = subprocess.run(  # noqa: S603 - fixed argv, no shell
         cmd, capture_output=True, text=True, timeout=RUNNER_TIMEOUT,
+        **no_window_kwargs(),
     )
     return proc.returncode, proc.stdout, proc.stderr
 
