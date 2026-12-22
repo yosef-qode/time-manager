@@ -30,96 +30,32 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-# PySide6 is only needed once a real window is built. Importing it lazily (with
-# a fallback) lets the pure geometry/zoom/search math below be unit-tested
-# without a display or a working OpenGL driver, and keeps the frozen build's
-# hidden-import list unchanged. In a normal run the import succeeds and every
-# name is the real Qt one.
-try:  # pragma: no cover - exercised on real Qt installs
-    from PySide6.QtCore import QEvent, QPointF, QSize, Qt, QTimer, Signal
-    from PySide6.QtGui import QImage, QMouseEvent, QPixmap
-    from PySide6.QtPdf import QPdfDocument, QPdfSearchModel
-    from PySide6.QtPdfWidgets import QPdfView
-    from PySide6.QtWidgets import (
-        QFrame,
-        QHBoxLayout,
-        QLabel,
-        QLineEdit,
-        QPushButton,
-        QMainWindow,
-        QScrollArea,
-        QVBoxLayout,
-        QWidget,
-    )
-except Exception:  # PySide6 unavailable (headless tests, no OpenGL driver)
-    QEvent = QPointF = QSize = Qt = QTimer = QImage = QMouseEvent = QPixmap = object
-    QPdfDocument = QPdfSearchModel = QPdfView = object
-    QFrame = QHBoxLayout = QLabel = QLineEdit = QPushButton = object
-    QMainWindow = QScrollArea = QVBoxLayout = QWidget = object
-
-    class _FallbackSignal:
-        def __call__(self, *args, **kwargs):
-            return object()
-
-    Signal = _FallbackSignal()
+from PySide6.QtCore import QEvent, QPointF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QImage, QMouseEvent, QPixmap
+from PySide6.QtPdf import QPdfDocument, QPdfSearchModel
+from PySide6.QtPdfWidgets import QPdfView
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QMainWindow,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
 
 from app.core.study.progress import opening_page
 from app.i18n import tr
+from app.ui.qt.pdf_reader_geometry import (
+    map_content_to_page,
+    wrap_index,
+    zoom_after_step,
+)
 from app.ui.viewmodel import format_duration
 
 log = logging.getLogger(__name__)
-
-
-# ----------------------------------------------------------------- pure model
-# These helpers hold the reader's logic with no Qt in sight, so they can be
-# tested on a machine with no display or OpenGL. The window methods below call
-# them; the tests call them directly.
-def map_content_to_page(
-    point_sizes: list[tuple[float, float]],
-    viewport_width: float,
-    margin_top: float,
-    margin_left: float,
-    margin_right: float,
-    spacing: float,
-    scale: float,
-    x: float,
-    y: float,
-):
-    """Map a point in the scrollable viewport content to (page, point_in_points).
-
-    ``point_sizes`` is, per page, the PDF size in *points* (1/72 inch). ``scale``
-    is pixels per point at the current zoom. Returns ``(page_index, sx, sy)`` in
-    PDF points, or ``(None, None, None)`` when the point is outside every page.
-    This is the math behind right-to-left-correct text selection: it finds which
-    page a click landed on and converts it to document coordinates.
-    """
-    if scale <= 0:
-        return None, None, None
-    current_y = margin_top
-    for index, (w_pt, h_pt) in enumerate(point_sizes):
-        w_px = w_pt * scale
-        h_px = h_pt * scale
-        if w_px <= 0 or h_px <= 0:
-            continue
-        left = margin_left + max(
-            0.0, (viewport_width - margin_left - margin_right - w_px) / 2.0
-        )
-        if current_y <= y <= current_y + h_px and left <= x <= left + w_px:
-            return index, (x - left) / scale, (y - current_y) / scale
-        current_y += h_px + spacing
-    return None, None, None
-
-
-def zoom_after_step(factor: float, step: float, lo: float, hi: float) -> float:
-    """Apply one zoom step and clamp to the allowed range."""
-    return min(hi, max(lo, factor * step))
-
-
-def wrap_index(index: int, total: int, delta: int = 1) -> int:
-    """Move within a list of matches, wrapping around at both ends."""
-    if total <= 0:
-        return 0
-    return (index + delta) % total
 
 #: Width of a rendered page thumbnail, in device-independent pixels. A layout
 #: size, not a colour: the panel itself inherits the theme via object names.
@@ -433,8 +369,8 @@ class StudyPdfWindow(QMainWindow):
             store[self.path] = {"mode": "fit"}
         try:
             self._db.set_setting(_ZOOM_SETTING, store)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception:  # noqa: BLE001 - a failed zoom save must not break reading
+            log.warning("Could not remember the zoom level.", exc_info=True)
 
     def _apply_saved_zoom(self) -> None:
         saved = self._load_zoom()

@@ -3,8 +3,8 @@
 Two layers:
 
 * **Pure logic** (geometry mapping, zoom clamp, search wrap, i18n strings) --
-  these import nothing from Qt and run anywhere, including a headless box with
-  no OpenGL driver. They prove the reader's math is correct.
+  these live in ``app.ui.qt.pdf_reader_geometry`` with no PySide6 import at all,
+  so they run anywhere, including a headless box with no OpenGL driver.
 * **Integration** (build a real window, load a PDF, search, thumbnails) -- these
   need PySide6 and a display; they are skipped automatically where Qt is absent
   and run in CI. ``QT_QPA_PLATFORM=offscreen`` is set by ``tests/conftest.py``,
@@ -20,8 +20,7 @@ import tempfile
 import pytest
 
 from app.i18n import set_language, tr
-from app.ui.qt.pdf_reader import (
-    StudyPdfWindow,
+from app.ui.qt.pdf_reader_geometry import (
     map_content_to_page,
     wrap_index,
     zoom_after_step,
@@ -30,15 +29,16 @@ from app.ui.qt.pdf_reader import (
 
 @pytest.fixture
 def reader_qapp():
-    """A single QApplication, skipped where Qt cannot be imported (no driver).
+    """A single QApplication, skipped where PySide6 cannot be imported.
 
     PySide6's shared libraries need an OpenGL driver at import time; on a box
     without one (this sandbox) we skip rather than error so the suite stays
-    green and CI still runs the integration tests.
+    green and CI still runs the integration tests. Only ``ImportError`` is caught
+    so a genuinely broken PySide6 in CI fails loudly instead of being skipped.
     """
     try:
         from PySide6.QtWidgets import QApplication
-    except Exception:  # noqa: BLE001 - any import failure means "no Qt here"
+    except ImportError:
         pytest.skip("PySide6 could not be imported (no OpenGL driver)")
     app = QApplication.instance() or QApplication([])
     yield app
@@ -171,7 +171,7 @@ def _session(pdf_path: str):
     )
 
 
-def _wait_loaded(window: StudyPdfWindow, qapp) -> None:
+def _wait_loaded(window, qapp) -> None:
     for _ in range(400):
         qapp.processEvents()
         if window.document.pageCount() >= 1:
@@ -179,6 +179,8 @@ def _wait_loaded(window: StudyPdfWindow, qapp) -> None:
 
 
 def test_window_builds_and_loads(reader_qapp) -> None:
+    from app.ui.qt.pdf_reader import StudyPdfWindow
+
     pdf = _make_pdf()
     window = StudyPdfWindow(_session(pdf), pdf, _FakeDB())
     _wait_loaded(window, reader_qapp)
@@ -188,6 +190,8 @@ def test_window_builds_and_loads(reader_qapp) -> None:
 
 
 def test_set_remaining_updates_status(reader_qapp) -> None:
+    from app.ui.qt.pdf_reader import StudyPdfWindow
+
     pdf = _make_pdf()
     window = StudyPdfWindow(_session(pdf), pdf, _FakeDB())
     _wait_loaded(window, reader_qapp)
@@ -197,6 +201,8 @@ def test_set_remaining_updates_status(reader_qapp) -> None:
 
 
 def test_page_change_persists(reader_qapp) -> None:
+    from app.ui.qt.pdf_reader import StudyPdfWindow
+
     pdf = _make_pdf()
     db = _FakeDB()
     window = StudyPdfWindow(_session(pdf), pdf, db)
@@ -209,6 +215,7 @@ def test_page_change_persists(reader_qapp) -> None:
 
 def test_closed_signal_emitted(reader_qapp) -> None:
     from PySide6.QtTest import QSignalSpy
+    from app.ui.qt.pdf_reader import StudyPdfWindow
 
     pdf = _make_pdf()
     window = StudyPdfWindow(_session(pdf), pdf, _FakeDB())
@@ -219,6 +226,8 @@ def test_closed_signal_emitted(reader_qapp) -> None:
 
 
 def test_zoom_persists_per_file(reader_qapp) -> None:
+    from app.ui.qt.pdf_reader import StudyPdfWindow
+
     pdf = _make_pdf()
     db = _FakeDB()
     window = StudyPdfWindow(_session(pdf), pdf, db)
