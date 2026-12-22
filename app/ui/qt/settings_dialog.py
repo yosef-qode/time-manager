@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QTimer, Qt, Signal
 
 from app import __version__
 from app.config.settings import load_settings, save_settings
@@ -321,6 +321,17 @@ class SettingsDialog(QDialog):
         self.sound_builtin.setObjectName("Ghost")
         self.sound_builtin.clicked.connect(self._use_builtin_sound)
         sound_row.addWidget(self.sound_builtin)
+        # Hearing it before a sitting starts is the whole point of choosing a
+        # sound: this plays the current choice for a few seconds, whether or
+        # not the study-sound switch is on, because its job is choosing.
+        self.sound_test = QPushButton()
+        self.sound_test.setObjectName("Ghost")
+        self.sound_test.clicked.connect(self._test_sound)
+        sound_row.addWidget(self.sound_test)
+        self._test_player = None
+        self._test_timer = QTimer(self)
+        self._test_timer.setSingleShot(True)
+        self._test_timer.timeout.connect(self._stop_test_sound)
         sound_holder = QWidget()
         sound_holder.setLayout(sound_row)
         self._sound_label = QLabel()
@@ -558,6 +569,9 @@ class SettingsDialog(QDialog):
         self.sound_enabled.setText(tr("set.study_sound_enabled"))
         self.sound_choose.setText(tr("set.study_sound_choose"))
         self.sound_builtin.setText(tr("set.study_sound_restore"))
+        self.sound_test.setText(
+            tr("set.study_sound_test_stop") if self._test_player is not None
+            else tr("set.study_sound_test"))
         self.sound_hint.setText(tr("set.study_sound_hint"))
         if not self.sound_path.text():
             self.sound_path.setPlaceholderText(tr("set.study_sound_builtin"))
@@ -789,6 +803,77 @@ class SettingsDialog(QDialog):
     def _toggle_sound(self, enabled: bool) -> None:
         """The switch: off means silence for every future session too."""
         self.service.set_study_sound_enabled(bool(enabled))
+
+    def _test_sound(self) -> None:
+        """Play the current study sound for a few seconds, or stop it now."""
+        if self._test_player is not None:
+            self._stop_test_sound()
+            return
+        path = self.service.study_sound_path()
+        if not path:
+            _say(self.sound_hint, tr("set.study_sound_no_audio"), "warn")
+            return
+        # The same answer the study sound itself uses: a file with no audio
+        # track is reported, not played over with something else.
+        try:
+            from app.ui.qt.sound_probe import audio_problem
+
+            problem = audio_problem(path)
+        except Exception:  # noqa: BLE001 - no probe available is not a reason to skip
+            problem = None
+        if problem:
+            _say(self.sound_hint, tr(problem) if problem.startswith("set.")
+                 else tr("set.study_sound_no_audio"), "warn")
+            return
+        try:
+            from PySide6.QtCore import QUrl
+
+            from app.core.study.sounds import sound_backend
+
+            if sound_backend(path) == "effect":
+                from PySide6.QtMultimedia import QSoundEffect
+
+                effect = QSoundEffect()
+                effect.setSource(QUrl.fromLocalFile(str(path)))
+                effect.setLoopCount(1)
+                effect.setVolume(0.6)
+                effect.play()
+                self._test_player = effect
+            else:
+                from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+
+                audio = QAudioOutput()
+                audio.setVolume(0.6)
+                player = QMediaPlayer()
+                player.setAudioOutput(audio)
+                player.setSource(QUrl.fromLocalFile(str(path)))
+                player.play()
+                self._test_player = player
+        except Exception:  # noqa: BLE001 - no audio device, say it plainly
+            self._test_player = None
+            _say(self.sound_hint, tr("set.study_sound_no_audio"), "warn")
+            return
+        self.sound_test.setText(tr("set.study_sound_test_stop"))
+        self._test_timer.start(4000)
+
+    def _stop_test_sound(self) -> None:
+        self._test_timer.stop()
+        if self._test_player is not None:
+            try:
+                self._test_player.stop()
+            except Exception:  # noqa: BLE001
+                pass
+            self._test_player = None
+        self.sound_test.setText(tr("set.study_sound_test"))
+        self.sound_hint.setText(tr("set.study_sound_hint"))
+
+    def closeEvent(self, event) -> None:  # noqa: N802 - Qt's name
+        self._stop_test_sound()
+        super().closeEvent(event)
+
+    def reject(self) -> None:
+        self._stop_test_sound()
+        super().reject()
 
     def _use_builtin_sound(self) -> None:
         """Back to the bundled rain, dropping his own file from the choice."""

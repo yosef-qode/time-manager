@@ -1047,24 +1047,27 @@ def test_browser_panel_help_button_opens_the_extension_help(window, service, mon
     window.help_button.click()
     dialog = opened["dialog"]
     assert isinstance(dialog, extension_help.ExtensionHelpDialog)
-    assert dialog.path_field.text() == str(extension_help.extension_dir())
+    assert dialog.path_field.text() == str(extension_help.stable_extension_dir())
 
 
 def test_extension_help_answers_the_three_things_a_user_cannot_guess(qapp, service):
     """Which folder to load, which token to paste, which port to use."""
     from PySide6.QtWidgets import QLineEdit
 
-    from app.resources import extension_dir
+    from app.resources import stable_extension_dir, sync_extension
     from app.ui.qt.extension_help import ExtensionHelpDialog
 
+    # The guide points at the stable copy in the profile, which every launch
+    # refreshes from the bundle: that is the folder he loads unpacked once.
+    sync_extension()
     dialog = ExtensionHelpDialog(service)
     try:
         assert dialog.step1_text.text().startswith("Open chrome://extensions")
         assert "Load unpacked" in dialog.step1_text.text()
         assert "edge://extensions" in dialog.step1_text.text()
         # 2. the folder that actually holds the manifest, not a guess
-        assert dialog.path_field.text() == str(extension_dir())
-        assert (extension_dir() / "manifest.json").is_file()
+        assert dialog.path_field.text() == str(stable_extension_dir())
+        assert (stable_extension_dir() / "manifest.json").is_file()
         assert dialog.path_warning.isHidden() is True     # nothing to warn about
         # 3. the live token + the port the agent really bound
         assert dialog.token.text() == service.token
@@ -1100,7 +1103,7 @@ def test_extension_help_warns_when_the_extension_folder_is_missing(
     """A build without the bundled extension must say so, not point at nothing."""
     from app.ui.qt import extension_help
 
-    monkeypatch.setattr(extension_help, "extension_dir", lambda: tmp_path / "nope")
+    monkeypatch.setattr(extension_help, "stable_extension_dir", lambda: tmp_path / "nope")
     dialog = extension_help.ExtensionHelpDialog(service)
     try:
         # `isHidden` (not `isVisible`) so the check works without showing the

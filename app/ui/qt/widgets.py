@@ -35,6 +35,21 @@ from app.i18n import tr
 from app.ui.viewmodel import RuleRow
 
 
+def mark_invalid(widget, invalid: bool = True) -> None:
+    """Draw the red outline that says "this is the thing to fix".
+
+    A dynamic property plus a repolish, so the stylesheet owns the colour in
+    both themes and the widget itself carries no hard-coded style. Clearing it
+    is the same call with False.
+    """
+    if widget is None:
+        return
+    widget.setProperty("invalid", bool(invalid))
+    style = widget.style()
+    style.unpolish(widget)
+    style.polish(widget)
+
+
 def repolish(widget: QWidget) -> None:
     """Re-evaluate property selectors after a property change.
 

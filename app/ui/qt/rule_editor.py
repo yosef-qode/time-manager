@@ -43,7 +43,7 @@ from app.i18n import tr
 
 log = logging.getLogger(__name__)
 from app.ui.qt.sizing import available_rect, fit_window_to_screen
-from app.ui.qt.widgets import (ComboBox, SegmentedControl,
+from app.ui.qt.widgets import (ComboBox, SegmentedControl, mark_invalid,
                                match_input_height, plain_field)
 
 #: (catalog key, payload token). The combo shows `tr(key)` and stores the
@@ -90,6 +90,8 @@ class RuleDialog(QDialog):
         #: confirms after this returns: a message that says "created" before
         #: anything is written is how he made a rule and found nothing.
         self.store = None
+        #: Widgets currently carrying the red outline.
+        self._marked: list = []
         #: What was actually stored, so the caller does not rebuild (and
         #: re-validate) the rule outside this dialog's error handling.
         self.stored_rule: Rule | None = None
@@ -307,6 +309,7 @@ class RuleDialog(QDialog):
         form3.addRow("", self.import_button)
         form_column.addWidget(schedule_box)
 
+        self._marked = []
         self.error = QLabel()
         self.error.setObjectName("Hint")
         self.error.setProperty("role", "bad")
@@ -353,6 +356,7 @@ class RuleDialog(QDialog):
         )
 
         self._add_window_row()  # one row ready for a window, empty of meaning until ticked
+        self._connect_marks()
         if rule:
             self._load(rule)
         self._type_changed()
@@ -446,6 +450,7 @@ class RuleDialog(QDialog):
                     )
         self._schedule_toggled()
         self._fill_game_processes()
+
 
     def _fill_game_processes(self) -> None:
         """Add the rest of a known game's processes to the extra list.
@@ -696,9 +701,64 @@ class RuleDialog(QDialog):
             self._add_window_row()
         self._schedule_toggled()
 
+    #: Which control the message is about. The outline is the "where"; the
+    #: message stays the "what", exactly as it was.
+    _ERROR_FIELDS = {
+        "re.err_need_target": ("target",),
+        "re.err_need_name": ("name",),
+        "re.err_need_limits": ("daily_minutes", "session_minutes", "weekly_hours"),
+        "re.err_need_days": ("days_combo",),
+        "re.err_need_day": ("day_chips",),
+        "re.err_window_order": ("window_times",),
+    }
+
+    def _error_widgets(self, message: str) -> list:
+        """The controls this message is about, by matching the catalog text."""
+        for key, names in self._ERROR_FIELDS.items():
+            if tr(key) != message:
+                continue
+            found = []
+            for name in names:
+                if name == "day_chips":
+                    found.extend(self.day_boxes.values())
+                elif name == "window_times":
+                    for _holder, start, end in self.window_rows:
+                        found.extend([start, end])
+                else:
+                    widget = getattr(self, name, None)
+                    if widget is not None:
+                        found.append(widget)
+            return found
+        return []
+
+    def _clear_marks(self, *_args) -> None:
+        """Any edit clears the outline: the message stops being about it."""
+        for widget in self._marked:
+            mark_invalid(widget, False)
+        self._marked = []
+
+    def _mark_for(self, message: str) -> None:
+        self._clear_marks()
+        self._marked = self._error_widgets(message)
+        for widget in self._marked:
+            mark_invalid(widget, True)
+
+    def _connect_marks(self) -> None:
+        """Wire every edit that should clear the red outline."""
+        for signal in (self.target.textChanged, self.name.textChanged,
+                       self.daily_minutes.valueChanged,
+                       self.session_minutes.valueChanged,
+                       self.weekly_hours.valueChanged):
+            signal.connect(self._clear_marks)
+        for toggle in (self.daily_enabled, self.session_enabled, self.weekly_enabled):
+            toggle.toggled.connect(self._clear_marks)
+        for chip in self.day_boxes.values():
+            chip.toggled.connect(self._clear_marks)
+
     def _show_error(self, message: str) -> None:
         self.error.setText(message)
         self.error.setVisible(True)
+        self._mark_for(message)
 
     def rule(self) -> Rule:
         """Build the Rule from the form (raises ValueError when invalid)."""
@@ -745,8 +805,7 @@ class RuleDialog(QDialog):
         try:
             rule = self.rule()
         except ValueError as exc:
-            self.error.setText(str(exc))
-            self.error.setVisible(True)
+            self._show_error(str(exc))
             return
         # Store first, confirm second. A store that fails leaves the dialog
         # open with the reason on the same line the validation uses, so the

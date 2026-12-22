@@ -451,6 +451,13 @@ QLineEdit, QSpinBox, QComboBox, QPlainTextEdit, QTimeEdit {{
 
 QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus,
 QTimeEdit:focus {{ border: {border}px solid {t.accent}; }}
+/* A field the message above is about: the red outline says where to look, so
+   "set a limit" stops being a sentence without a subject. */
+QLineEdit[invalid="true"], QSpinBox[invalid="true"], QComboBox[invalid="true"],
+QTimeEdit[invalid="true"], QPlainTextEdit[invalid="true"] {{
+    border: 2px solid {t.danger};
+}}
+QLabel#Chip[invalid="true"] {{ border: 2px solid {t.danger}; }}
 /* A platform stepper or drop-down arrow drawn inside a themed, rounded field
    lands half outside the border: two hairlines or a bracket on the edge,
    which reads as a stray mark and makes the field look unlike every other
