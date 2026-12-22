@@ -42,6 +42,7 @@ __all__ = [
     "parse_version",
     "stage",
     "staged_launch_target",
+    "prune_staged",
     "updates_root",
 ]
 
@@ -209,23 +210,44 @@ def updates_root() -> Path:
     return Path(base) / "TimeManager" / "updates"
 
 
-def staged_launch_target(current_version: str, root: Path | None = None,
-                         exe_names: tuple[str, ...] = ("TimeManagerTray.exe", "TimeManager.exe")) -> Path | None:
-    """The newest staged build that is newer than the running one, if any.
+def _complete(folder: Path, exe_names: tuple[str, ...]) -> bool:
+    """A staged folder worth starting: it carries a real executable."""
+    return folder.is_dir() and any((folder / name).is_file() for name in exe_names)
 
-    A staged folder is named after its version and must carry one of the
-    executables; anything else in there is ignored, so a half-unpacked folder
-    never becomes a launch target.
+
+def staged_launch_target(
+    current_version: str,
+    root: Path | None = None,
+    exe_names: tuple[str, ...] = ("TimeManagerTray.exe", "TimeManager.exe"),
+    *,
+    prefer: str | None = None,
+) -> Path | None:
+    """The staged build to start, or None.
+
+    `prefer` names the exact version that was just staged: when he presses
+    Restart he must get *that* build, not whichever folder happens to be newest.
+    That was the loop - a half-unpacked folder was skipped and an older intact
+    one started instead, which then offered the same update again, forever.
+
+    With no `prefer` the newest complete folder that is newer than the running
+    build wins, which is what the launch-time hand-off wants. A folder named
+    after a version but missing its executable is never a launch target.
     """
     root = Path(root) if root is not None else updates_root()
     if not root.is_dir():
         return None
+    if prefer:
+        # Strict on purpose: he asked for *this* build. Starting some other
+        # folder instead is the loop, so an incomplete target means "failed"
+        # and the bar says so, not "start something older".
+        exact = root / str(prefer)
+        if _complete(exact, exe_names) and is_newer(str(prefer), current_version):
+            return exact
+        return None
     best: Path | None = None
     best_version: tuple[int, int, int] | None = None
     for child in root.iterdir():
-        if not child.is_dir():
-            continue
-        if not any((child / name).is_file() for name in exe_names):
+        if not _complete(child, exe_names):
             continue
         parts = parse_version(child.name)
         if parts is None or not is_newer(child.name, current_version):
@@ -233,3 +255,34 @@ def staged_launch_target(current_version: str, root: Path | None = None,
         if best_version is None or parts > best_version:
             best, best_version = child, parts
     return best
+
+
+def prune_staged(root: Path | None = None, keep: str | None = None) -> list[str]:
+    """Delete staged builds other than `keep` (or all but the newest).
+
+    They are full copies of the app, so leaving every one of them behind costs
+    hundreds of megabytes, and an old one that still starts is exactly how the
+    updater used to bounce back to a build he had already replaced. Returns the
+    versions that were removed.
+    """
+    root = Path(root) if root is not None else updates_root()
+    if not root.is_dir():
+        return []
+    folders = [child for child in root.iterdir() if child.is_dir()]
+    removed: list[str] = []
+    if keep:
+        for child in folders:
+            if child.name == str(keep):
+                continue
+            shutil.rmtree(child, ignore_errors=True)
+            removed.append(child.name)
+        return removed
+    versions = [(parse_version(child.name), child) for child in folders]
+    versions = [(parts, child) for parts, child in versions if parts is not None]
+    if len(versions) < 2:
+        return []
+    versions.sort()
+    for _parts, child in versions[:-1]:
+        shutil.rmtree(child, ignore_errors=True)
+        removed.append(child.name)
+    return removed

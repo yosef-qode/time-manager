@@ -811,6 +811,14 @@ EN: dict[str, str] = {
     "study.reader.no_matches": "No matches",
     "study.reader.copy": "Copy",
     "study.reader.of": "of {total}",
+    "set.group_updates": "Updates",
+    "set.update_check_label": "Check for updates",
+    "set.update_check": "Check now",
+    "set.update_hint": "You are running {version}. Time Manager asks GitHub for a newer build and says so when there is one.",
+    "set.update_checking": "Checking for updates\u2026",
+    "set.update_current": "You are on the latest version ({version}).",
+    "set.update_available": "Version {version} is available.",
+    "set.update_failed": "Could not check for updates. Try again in a moment.",
 
 }
 
@@ -1477,6 +1485,14 @@ AR: dict[str, str] = {
     "study.reader.no_matches": "مفيش نتائج",
     "study.reader.copy": "نسخ",
     "study.reader.of": "من {total}",
+    "set.group_updates": "التحديثات",
+    "set.update_check_label": "اتأكد من التحديث",
+    "set.update_check": "اتأكد دلوقتي",
+    "set.update_hint": "انت شغال على {version}. التطبيق بيسأل GitHub لو في نسخة أحدث ويقولك.",
+    "set.update_checking": "بيتأكد من التحديث\u2026",
+    "set.update_current": "انت على أحدث نسخة ({version}).",
+    "set.update_available": "نسخة {version} متاحة.",
+    "set.update_failed": "مقدرتش أتأكد من التحديث. جرّب تاني بعد شوية.",
 
 }
 

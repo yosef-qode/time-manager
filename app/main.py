@@ -309,7 +309,11 @@ def _start_staged_build_if_newer() -> bool:
         code = child.poll()
         if code is None or code in (0, 3):
             # Still running, or it started and bowed out cleanly (3 = another
-            # copy already up). Either way the newest build is the one alive.
+            # copy already up). Either way the newest build is the one alive,
+            # so the older staged copies have no reason to stay: they cost
+            # disk, and one of them is what the next hand-off could reach if
+            # the new copy were ever left incomplete.
+            update.prune_staged(keep=staged.name)
             return True
         # It crashed inside four seconds: keep this build running.
     return False

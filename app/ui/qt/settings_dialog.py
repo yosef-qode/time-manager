@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -25,9 +26,11 @@ from PySide6.QtWidgets import (
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 
+from app import __version__
 from app.config.settings import load_settings, save_settings
+from app.core import update as update_mod
 from app.core.study.pomodoro import PRESETS
 from app.i18n import current_language, tr
 from app.service import AgentService
@@ -78,6 +81,11 @@ def _say(widget: QLabel, text: str, role: str = "") -> None:
 
 
 class SettingsDialog(QDialog):
+    # Carries a newer release up to the main window, which owns the download.
+    update_available = Signal(object)
+    # (kind, version, release) - kind is "newer", "current" or "failed".
+    update_checked = Signal(object)
+
     def __init__(self, service: AgentService, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.service = service
@@ -85,7 +93,10 @@ class SettingsDialog(QDialog):
         # folding every four words, and tall enough to show the study groups
         # together instead of one at a time.
         self.setMinimumSize(560, 420)
-        self.resize(600, 720)
+        # 640 wide, not 600: the monitoring rows need 595 px of form, and at
+        # 600 the page grew a horizontal scrollbar that cut the end off every
+        # hint sentence.
+        self.resize(640, 720)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(16, 16, 16, 12)
@@ -390,6 +401,26 @@ class SettingsDialog(QDialog):
         protect_form.addRow("", self.protect_hint)
         self._form_column.addWidget(self.protect_box)
 
+        # --------------------------------------------------------------- updates
+        # The bar at the top of the window only appears when something is
+        # newer, so a check that found nothing looked exactly like a check that
+        # never ran. This row runs the check on demand and always answers in
+        # words: what he is on, and what is out there.
+        self.updates_box = QGroupBox()
+        updates_form = _form(self.updates_box)
+        self.update_check = QPushButton()
+        self.update_check.setObjectName("Ghost")
+        self.update_check.clicked.connect(self.check_updates)
+        self._check_label = QLabel()
+        updates_form.addRow(self._check_label, self.update_check)
+        self.update_status = _hint("")
+        updates_form.addRow("", self.update_status)
+        self._form_column.addWidget(self.updates_box)
+        self._checking = False
+        self._latest_version = ""
+        self._update_checked_once = False
+        self.update_checked.connect(self._show_update_result)
+
         self.message = QLabel()
         self.message.setObjectName("Hint")
         self.message.setWordWrap(True)
@@ -528,8 +559,58 @@ class SettingsDialog(QDialog):
             hint += tr("set.protect_hint_nonwindows")
         self.protect_hint.setText(hint)
 
+        self.updates_box.setTitle(tr("set.group_updates"))
+        self._check_label.setText(tr("set.update_check_label"))
+        self.update_check.setText(tr("set.update_check"))
+        if not self._update_checked_once:
+            self.update_status.setText(tr("set.update_hint", version=__version__))
+
         if not self.message.text():
             _say(self.message, "")
+
+    # ---------------------------------------------------------------- updates
+    def check_updates(self) -> None:
+        """Ask GitHub for the newest release, off the UI thread.
+
+        Same feed the launch-time check reads; the difference is that this one
+        can be run whenever he likes and always leaves a sentence behind.
+        """
+        if self._checking:
+            return
+        self._checking = True
+        self.update_check.setEnabled(False)
+        _say(self.update_status, tr("set.update_checking"), "muted")
+
+        def work() -> None:
+            try:
+                info = update_mod.fetch_feed()
+            except update_mod.UpdateError:
+                self.update_checked.emit(("failed", "", None))
+                return
+            if update_mod.is_newer(info.version, __version__):
+                self.update_checked.emit(("newer", info.version, info))
+            else:
+                self.update_checked.emit(("current", info.version, info))
+
+        threading.Thread(target=work, name="settings-update-check", daemon=True).start()
+
+    def _show_update_result(self, payload: object) -> None:
+        """Put the answer on screen, and hand a newer release to the window."""
+        self._checking = False
+        self._update_checked_once = True
+        self.update_check.setEnabled(True)
+        kind, version, info = payload if isinstance(payload, tuple) else ("failed", "", None)
+        if kind == "newer":
+            self._latest_version = str(version)
+            _say(self.update_status, tr("set.update_available", version=version), "info")
+            if info is not None:
+                self.update_available.emit(info)
+            return
+        if kind == "current":
+            self._latest_version = str(version)
+            _say(self.update_status, tr("set.update_current", version=__version__), "ok")
+            return
+        _say(self.update_status, tr("set.update_failed"), "warn")
 
     # ------------------------------------------------------------------ helpers
     def _setting(self, key: str, default=None):

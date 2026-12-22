@@ -63,6 +63,9 @@ TIMELINE_MS = 5000
 # up, and never blocks the first paint. Offline is not an error: the bar simply
 # stays hidden.
 UPDATE_CHECK_DELAY_MS = 2500
+# A long session should not stay on the first answer forever: the old check
+# ran once at launch, so a build released while he was working never showed up.
+UPDATE_RECHECK_MS = 6 * 60 * 60 * 1000
 
 
 class MainWindow(QMainWindow):
@@ -286,6 +289,13 @@ class MainWindow(QMainWindow):
         self.update_staged.connect(self._finish_update)
         self.update_failed.connect(self._fail_update)
         QTimer.singleShot(UPDATE_CHECK_DELAY_MS, self._check_for_updates)
+        # ...and again every six hours, so a long day still hears about a build
+        # published after it started. The check is quiet unless something is
+        # newer, and it never downloads on its own.
+        self.update_timer = QTimer(self)
+        self.update_timer.setInterval(UPDATE_RECHECK_MS)
+        self.update_timer.timeout.connect(self._check_for_updates)
+        self.update_timer.start()
 
         # Phase 7: anti-bypass findings, shown above the rules when non-empty.
         self.security_banner = SecurityBanner()
@@ -915,6 +925,9 @@ class MainWindow(QMainWindow):
                 )
                 update.stage(archive, root / info.version)
                 archive.unlink(missing_ok=True)
+                # One staged copy is enough; the old ones cost disk and one of
+                # them is what the launch hand-off could reach by mistake.
+                update.prune_staged(root, keep=info.version)
             except (update.UpdateError, OSError) as exc:
                 self.update_failed.emit(str(exc))
                 return
@@ -969,7 +982,10 @@ class MainWindow(QMainWindow):
             return
         from app.core import update
 
-        staged = update.staged_launch_target(__version__)
+        # Exactly the build that was just staged. Asking for "the newest
+        # staged folder" is what used to start an older copy when the new one
+        # was half-unpacked, and that copy then offered the same update again.
+        staged = update.staged_launch_target(__version__, prefer=self._update_version)
         if staged is None:
             self.update_label.setText(tr("update.failed"))
             self._update_state = "failed"
@@ -1398,6 +1414,7 @@ class MainWindow(QMainWindow):
 
     def _open_settings(self) -> None:
         dialog = SettingsDialog(self.service, parent=self)
+        dialog.update_available.connect(self._show_update_offer)
         dialog.exec()
         self.refresh()
 
