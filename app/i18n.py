@@ -751,6 +751,18 @@ EN: dict[str, str] = {
     "study.delete": "Delete",
     "study.deleted": "Session deleted.",
     "study.no_pdf": "No file set",
+    "study.reader.zoom_out": "Zoom out",
+    "study.reader.zoom_in": "Zoom in",
+    "study.reader.fit": "Fit width",
+    "study.reader.page": "Page",
+    "study.reader.go": "Go",
+    "study.reader.search_placeholder": "Search in document…",
+    "study.reader.prev": "Previous",
+    "study.reader.next": "Next",
+    "study.reader.match_count": "{current} of {total}",
+    "study.reader.no_matches": "No matches",
+    "study.reader.copy": "Copy",
+    "study.reader.of": "of {total}",
 
 }
 
@@ -1357,6 +1369,18 @@ AR: dict[str, str] = {
     "study.delete": "حذف",
     "study.deleted": "الجلسة اتحذفت.",
     "study.no_pdf": "مفيش ملف",
+    "study.reader.zoom_out": "تصغير",
+    "study.reader.zoom_in": "تكبير",
+    "study.reader.fit": "ملى العرض",
+    "study.reader.page": "صفحة",
+    "study.reader.go": "اذهب",
+    "study.reader.search_placeholder": "ابحث في الملف…",
+    "study.reader.prev": "السابق",
+    "study.reader.next": "التالي",
+    "study.reader.match_count": "{current} من {total}",
+    "study.reader.no_matches": "مفيش نتائج",
+    "study.reader.copy": "نسخ",
+    "study.reader.of": "من {total}",
 
 }
 
