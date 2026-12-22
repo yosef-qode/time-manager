@@ -341,14 +341,26 @@ class StudyPdfWindow(QMainWindow):
 
     # ----------------------------------------------------------- zoom store
     def _zoom_store(self) -> dict | None:
-        """The per-file zoom map, or None when the backing store lacks it."""
+        """The per-file zoom map, or None when it cannot be read.
+
+        None means "I could not read it", and every caller treats that as "do
+        not write": a failed read used to come back as an empty dict, which
+        `_persist_zoom` then wrote back over the real map with one entry in it,
+        losing every other file's zoom level. A stored value that is not a dict
+        is the same case - it is not a map this code understands - so it is
+        None too, not an empty dict.
+        """
         if not hasattr(self._db, "get_setting"):
             return None
         try:
             data = self._db.get_setting(_ZOOM_SETTING, {})
-            return data if isinstance(data, dict) else {}
-        except Exception:  # noqa: BLE001
-            return {}
+        except Exception:  # noqa: BLE001 - a broken row must not break reading
+            log.warning("Could not read the stored zoom levels.", exc_info=True)
+            return None
+        if not isinstance(data, dict):
+            log.warning("The stored zoom levels are not a map; leaving them alone.")
+            return None
+        return data
 
     def _load_zoom(self):
         store = self._zoom_store()

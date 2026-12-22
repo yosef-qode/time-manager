@@ -237,3 +237,63 @@ def test_zoom_persists_per_file(reader_qapp) -> None:
     saved = db.settings.get("reader_zoom_by_path", {}).get(window.path, {})
     assert saved.get("mode") == "custom"
     window.close()
+
+
+def test_a_failed_zoom_read_never_overwrites_the_stored_map(reader_qapp) -> None:
+    """A zoom level that cannot be read is not a reason to lose every other one.
+
+    The store used to come back as `{}` on a failed read, and the persist path
+    only bailed on None, so the next zoom wrote one entry over the whole map:
+    every other file's zoom level gone because one read failed.
+    """
+    from app.ui.qt.pdf_reader import StudyPdfWindow
+
+    class _BrokenRead(_FakeDB):
+        def __init__(self) -> None:
+            super().__init__()
+            self.settings["reader_zoom_by_path"] = {"/some/other/book.pdf": {"mode": "fit"}}
+            self.writes: list = []
+
+        def get_setting(self, key, default=None):
+            if key == "reader_zoom_by_path":
+                raise RuntimeError("the row is unreadable")
+            return super().get_setting(key, default)
+
+        def set_setting(self, key, value):
+            self.writes.append((key, value))
+            super().set_setting(key, value)
+
+    pdf = _make_pdf()
+    db = _BrokenRead()
+    window = StudyPdfWindow(_session(pdf), pdf, db)
+    _wait_loaded(window, reader_qapp)
+    window._zoom_in()
+    _wait_loaded(window, reader_qapp)
+
+    assert [key for key, _value in db.writes if key == "reader_zoom_by_path"] == []
+    assert db.settings["reader_zoom_by_path"] == {"/some/other/book.pdf": {"mode": "fit"}}
+    window.close()
+
+
+def test_a_zoom_store_that_is_not_a_map_is_left_alone(reader_qapp) -> None:
+    from app.ui.qt.pdf_reader import StudyPdfWindow
+
+    class _NotAMap(_FakeDB):
+        def __init__(self) -> None:
+            super().__init__()
+            self.settings["reader_zoom_by_path"] = "not a map"
+            self.writes: list = []
+
+        def set_setting(self, key, value):
+            self.writes.append((key, value))
+            super().set_setting(key, value)
+
+    pdf = _make_pdf()
+    db = _NotAMap()
+    window = StudyPdfWindow(_session(pdf), pdf, db)
+    _wait_loaded(window, reader_qapp)
+    window._zoom_in()
+    _wait_loaded(window, reader_qapp)
+    assert [key for key, _value in db.writes if key == "reader_zoom_by_path"] == []
+    assert db.settings["reader_zoom_by_path"] == "not a map"
+    window.close()
