@@ -1,3 +1,3 @@
 """Time Manager desktop agent."""
 
-__version__ = "1.7.0"  # sessions can run as a queue, and the settings page is readable
+__version__ = "1.7.1"  # the queue keeps the time nobody watched, and the day rolls forward
