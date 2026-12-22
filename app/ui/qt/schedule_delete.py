@@ -24,8 +24,14 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QLabel, QVBoxLayout,
                                QWidget)
 
 from app.i18n import tr
+from app.ui.viewmodel import session_day_label
 
 __all__ = ["DeletionFacts", "deletion_facts", "statement", "DeleteScheduleDialog"]
+
+
+def _book_name(path: str) -> str:
+    """The file's own name: the library path is a digest and means nothing."""
+    return str(path or "").replace("\\", "/").rsplit("/", 1)[-1]
 
 
 @dataclass(frozen=True)
@@ -69,11 +75,15 @@ def deletion_facts(db, schedule, *, today: str) -> DeletionFacts:
         if page_or_time is not None:
             with_time += 1
 
-    book = ""
-    try:
-        book = str(db.get_study_file(subject) or "") if subject else ""
-    except Exception:  # noqa: BLE001
-        book = ""
+    # The plan's own book first, then the subject's: the same order the
+    # scheduler uses, so the list cannot claim a plan has no book while its
+    # sittings open one.
+    book = str(getattr(schedule, "pdf_path", "") or "")
+    if not book:
+        try:
+            book = str(db.get_study_file(subject) or "") if subject else ""
+        except Exception:  # noqa: BLE001
+            book = ""
     try:
         excluded = len(db.study_excluded_dates())
     except Exception:  # noqa: BLE001
@@ -88,25 +98,32 @@ def deletion_facts(db, schedule, *, today: str) -> DeletionFacts:
 
 def statement(facts: DeletionFacts) -> str:
     """The sentence he reads before he decides: both halves, in his language."""
-    if facts.future_dates:
-        goes = tr("study.delete_schedule_goes",
-                  count=facts.future, first=facts.future_dates[0],
-                  last=facts.future_dates[-1])
-    else:
+    if not facts.future_dates:
         goes = tr("study.delete_schedule_goes_none")
+    elif facts.future == 1:
+        goes = tr("study.delete_schedule_goes_one",
+                  first=session_day_label(facts.future_dates[0]))
+    else:
+        goes = tr("study.delete_schedule_goes",
+                  count=facts.future,
+                  first=session_day_label(facts.future_dates[0]),
+                  last=session_day_label(facts.future_dates[-1]))
     if facts.past_sittings:
         stays = tr("study.delete_schedule_stays", count=facts.past_sittings)
     else:
         stays = tr("study.delete_schedule_stays_none")
-    keeps = tr("study.delete_schedule_keeps",
-               subject=facts.subject or tr("study.col_subject"),
-               excluded=facts.excluded_days)
     if facts.book:
         keeps = tr("study.delete_schedule_keeps_book",
                    subject=facts.subject or tr("study.col_subject"),
-                   book=facts.book.rsplit("/", 1)[-1].rsplit("\\", 1)[-1],
-                   excluded=facts.excluded_days)
-    return "\n\n".join((goes, stays, keeps))
+                   book=_book_name(facts.book))
+    else:
+        keeps = tr("study.delete_schedule_keeps",
+                   subject=facts.subject or tr("study.col_subject"))
+    lines = [goes, stays, keeps]
+    if facts.excluded_days:
+        lines.append(tr("study.delete_schedule_excluded",
+                        count=facts.excluded_days))
+    return "\n\n".join(lines)
 
 
 class DeleteScheduleDialog(QDialog):

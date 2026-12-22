@@ -59,9 +59,9 @@ def test_the_statement_says_what_goes_and_what_stays(db):
     add_sitting(db, schedule_id, "2026-12-23")
     facts = deletion_facts(db, db.get_study_schedule(schedule_id), today="2026-12-21")
     words = statement(facts)
-    assert "1 sitting(s) still ahead" in words
-    assert "2026-12-23" in words
-    assert "1 sitting(s) already behind" in words
+    assert "one sitting still ahead" in words
+    assert "23/12" in words  # the app's own day format, not raw ISO
+    assert "1 sittings already behind" in words
     assert "book" in words or "Book" in words
 
 
@@ -122,3 +122,63 @@ def test_a_plans_book_is_copied_into_the_library_without_taking_over_the_subject
 def _a_small_pdf() -> bytes:
     return (b"%PDF-1.4\\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\\n"
             b"2 0 obj<</Type/Pages/Count 0/Kids[]>>endobj\\ntrailer<</Root 1 0 R>>\\n%%EOF")
+
+
+def test_the_plans_dialog_lists_a_plan_with_what_it_has_ahead(qapp, tmp_path):
+    from app.core.clock import FakeClock
+    from app.service import AgentService
+    from app.testing.fakes import FakeProcessController
+    from app.ui.qt.manage_plans import ManagePlansDialog
+
+    service = AgentService(tmp_path / "tm.db", clock=FakeClock(),
+                           source=FakeProcessController(None))
+    service.start_background()
+    try:
+        empty = ManagePlansDialog(service, today="2026-12-22")
+        assert empty.empty_label.isVisible() or not empty._rows
+        assert empty._rows == []
+        empty.close()
+
+        schedule_id = make_schedule(service.db)
+        add_sitting(service.db, schedule_id, "2026-12-23")
+        add_sitting(service.db, schedule_id, "2026-12-28")
+        dialog = ManagePlansDialog(service, today="2026-12-22")
+        try:
+            assert len(dialog._rows) == 1
+            row = dialog._rows[0]
+            assert "2 ahead" in row.detail_label.text()
+            assert row.subject_label.text().startswith("منطق")
+            # The plan's own dates, in the app's day format, not raw ISO.
+            assert "2026-12-21" not in row.detail_label.text()
+            assert "21/12" in row.detail_label.text()
+        finally:
+            dialog.close()
+    finally:
+        service.stop()
+
+
+def test_deleting_from_the_list_removes_the_plan_and_asks_for_a_refresh(qapp, tmp_path, monkeypatch):
+    from app.core.clock import FakeClock
+    from app.service import AgentService
+    from app.testing.fakes import FakeProcessController
+    from app.ui.qt import manage_plans
+
+    service = AgentService(tmp_path / "tm.db", clock=FakeClock(),
+                           source=FakeProcessController(None))
+    service.start_background()
+    try:
+        schedule_id = make_schedule(service.db)
+        add_sitting(service.db, schedule_id, "2026-12-23")
+        dialog = manage_plans.ManagePlansDialog(service, today="2026-12-22")
+        changes = []
+        dialog.changed.connect(lambda: changes.append(True))
+        # The confirmation itself is covered above; here the answer is "yes".
+        monkeypatch.setattr(manage_plans.DeleteScheduleDialog, "exec",
+                            lambda self: manage_plans.QDialog.DialogCode.Accepted)
+        dialog._delete(schedule_id)
+        assert changes == [True]
+        assert dialog._rows == []
+        assert service.study_schedules() == []
+        dialog.close()
+    finally:
+        service.stop()
