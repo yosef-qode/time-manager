@@ -339,12 +339,40 @@ class Database:
             self._migrate_study_schedule_book()
         if current < 15:
             self._migrate_study_exclusions()
+        self._migrate_away_pause_default()
         if current < SCHEMA_VERSION:
             self._conn.execute(
                 "INSERT OR REPLACE INTO schema_version(version, applied_at) VALUES(?, ?)",
                 (SCHEMA_VERSION, utcnow_iso()),
             )
         self._conn.commit()
+
+    def _migrate_away_pause_default(self) -> None:
+        """Move the old seeded two minutes to the ten the app now ships.
+
+        Only when the stored value is still exactly the old seeded default of
+        120 seconds: that number was never a choice, it was what the app wrote
+        on the first run. Anything else is a value somebody set, and it is left
+        alone. The marker setting makes it once per profile, and the log line
+        says what happened, because a setting that changes itself should be
+        visible.
+        """
+        assert self._conn is not None
+        marker = "study_away_pause_default_migrated"
+        try:
+            if self.get_setting(marker):
+                return
+            stored = self.get_setting("study_away_pause_seconds")
+            if stored is not None and int(stored) == 120:
+                self.set_setting("study_away_pause_seconds", IDLE_PROMPT_SECONDS)
+                log.info(
+                    "Away pause moved from the old default of 120s to %ss "
+                    "(the stored value was still the seeded default).",
+                    IDLE_PROMPT_SECONDS,
+                )
+            self.set_setting(marker, "1")
+        except Exception:  # noqa: BLE001 - a settings migration must not block startup
+            log.debug("Could not migrate the away-pause default.", exc_info=True)
 
     def _migrate_rules_weekly(self) -> None:
         """v3 -> v4: give `rules` its weekly limit and relax the limit CHECK.

@@ -173,3 +173,36 @@ def test_settings_dialog_interval_control_writes_the_database():
     source = pathlib.Path(dialog_module.__file__).read_text(encoding="utf-8")
     assert 'self._set_setting("monitoring_interval"' in source
     assert "settings.monitoring_interval" not in source
+
+
+def test_the_old_seeded_away_default_moves_to_ten_minutes(tmp_path):
+    """A stored 120 was the app's own seed, not a choice: it moves. Anything
+    else somebody set, and it stays."""
+    from app.core.study.idle_prompt import IDLE_PROMPT_SECONDS
+    from app.database.db import Database
+
+    path = tmp_path / "old.db"
+    db = Database(path).connect()
+    db.set_setting("study_away_pause_seconds", 120)
+    db.conn.execute("DELETE FROM settings WHERE key='study_away_pause_default_migrated'")
+    db.conn.commit()
+    db.close()
+
+    db = Database(path).connect()
+    try:
+        assert db.get_setting("study_away_pause_seconds") == IDLE_PROMPT_SECONDS
+        assert db.get_setting("study_away_pause_default_migrated") == "1"
+    finally:
+        db.close()
+
+    chosen = tmp_path / "chosen.db"
+    db = Database(chosen).connect()
+    db.set_setting("study_away_pause_seconds", 45)
+    db.conn.execute("DELETE FROM settings WHERE key='study_away_pause_default_migrated'")
+    db.conn.commit()
+    db.close()
+    db = Database(chosen).connect()
+    try:
+        assert db.get_setting("study_away_pause_seconds") == 45
+    finally:
+        db.close()
