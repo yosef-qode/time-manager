@@ -553,16 +553,45 @@ def security_notices(snapshot) -> list[tuple[str, str]]:
     return notices
 
 
+def _shipped_extension_version() -> str:
+    """The extension version this build ships, or "" when it cannot be read."""
+    try:
+        from app.resources import extension_version
+
+        return extension_version()
+    except Exception:  # noqa: BLE001 - the panel must render either way
+        return ""
+
+
 def browser_lines(snapshot) -> list[str]:
     if not snapshot.browsers_connected:
         return [tr("browser.none")]
     lines = []
+    expected = _shipped_extension_version()
+    stale = False
     for client in snapshot.ipc_clients:
-        lines.append(f"{client.get('browser', '?')} · {client.get('version', '?')}")
+        version = str(client.get("version", "?") or "?")
+        lines.append(f"{client.get('browser', '?')} · {version}")
+        # The extension reports its own version in HELLO. When it is not the
+        # one this build ships, the copy Chrome loaded is an older one, and
+        # that is worth saying with the folder to reload from.
+        if expected and version not in ("?", expected):
+            stale = True
     if snapshot.browser_domains:
         lines.append(tr("browser.active", domains=", ".join(snapshot.browser_domains)))
     else:
         lines.append(tr("browser.connected_idle"))
+    # Last line: which extension is actually loaded, and where it came from.
+    if expected and snapshot.ipc_clients:
+        from app.resources import stable_extension_dir
+
+        if stale:
+            found = str(snapshot.ipc_clients[0].get("version", "?"))
+            lines.append(tr("browser.extension_outdated", found=found,
+                            expected=expected, folder=stable_extension_dir()))
+        else:
+            lines.append(tr("browser.extension_ok", version=expected,
+                            folder=stable_extension_dir()))
     return lines
 
 

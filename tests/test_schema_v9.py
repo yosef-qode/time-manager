@@ -84,7 +84,7 @@ def test_the_upgrade_adds_the_new_columns_and_the_schedule_table(upgraded):
         "SELECT name FROM sqlite_master WHERE type='table'")}
     assert "study_schedules" in tables
     version = upgraded.conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
-    assert version == SCHEMA_VERSION == 16
+    assert version == SCHEMA_VERSION == 17
     # v10: a sitting can remember when it actually began, for the queue.
     # v12: the heartbeat that tells a restart how long the agent was not
     # watching. v14: the book a recurring schedule is for.
@@ -94,7 +94,8 @@ def test_the_upgrade_adds_the_new_columns_and_the_schedule_table(upgraded):
     # v15: the days the plan is off, a table of its own.
     assert "study_exclusions" in tables
     # v16: a website rule's target is its domain, so the card and the favicon
-    # path agree with what the rule actually matches.
+    # path agree with what the rule actually matches. v17 gives a game rule the
+    # whole game's processes, so the launcher and the match are one rule.
     targets = {row["target"] for row in upgraded.conn.execute(
         "SELECT target FROM rules WHERE type='WEBSITE'")}
     assert all("://" not in str(target) for target in targets)

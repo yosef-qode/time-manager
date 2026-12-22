@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.i18n import tr
-from app.resources import extension_dir
+from app.resources import stable_extension_dir
 from app.service import AgentService
 from app.ui.qt.language import language_manager
 from app.ui.qt.widgets import label, repolish
@@ -44,7 +44,7 @@ class ExtensionHelpDialog(QDialog):
     def __init__(self, service: AgentService, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.service = service
-        self.folder = extension_dir()
+        self.folder = stable_extension_dir()
         self.setMinimumSize(520, 340)
         self.resize(620, 560)
 

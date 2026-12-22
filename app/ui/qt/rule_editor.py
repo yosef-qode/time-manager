@@ -161,6 +161,9 @@ class RuleDialog(QDialog):
 
         self.extra = QLineEdit()
         self.extra.setPlaceholderText(tr("re.also_match_placeholder"))
+        # Typing a known game's process fills in the rest of that game's
+        # processes, so one rule covers the launcher and the match.
+        self.target.editingFinished.connect(self._fill_game_processes)
         form.addRow(tr("re.also_match"), self.extra)
 
         self.hint = QLabel()
@@ -442,6 +445,33 @@ class RuleDialog(QDialog):
                         QTime(start.hour, start.minute), QTime(end.hour, end.minute)
                     )
         self._schedule_toggled()
+        self._fill_game_processes()
+
+    def _fill_game_processes(self) -> None:
+        """Add the rest of a known game's processes to the extra list.
+
+        Additive on purpose: what he typed stays, what he removed stays
+        removed, and nothing is written twice.
+        """
+        if self.type_combo.currentData() != RuleType.GAME:
+            return
+        from app.core.detection.known import known_executables_for
+
+        target = self.target.text().strip()
+        known = known_executables_for(target)
+        if not known:
+            return
+        current = [part.strip() for part in self.extra.text().split(",") if part.strip()]
+        seen = {item.lower() for item in current}
+        seen.add(target.lower())
+        added = [exe for exe in known if exe.lower() not in seen]
+        if not added:
+            return
+        merged = current + added
+        self.extra.setText(", ".join(merged))
+        covered = ", ".join([target, *merged])
+        self.hint.setText(tr("re.covers_processes", count=len([target, *merged]),
+                             list=covered))
 
     def _game_preset_chosen(self, index: int) -> None:
         preset = self.game_combo.itemData(index)

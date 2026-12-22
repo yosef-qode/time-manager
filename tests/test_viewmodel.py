@@ -175,7 +175,12 @@ def test_browser_and_link_lines():
     assert lines == ["Active: youtube.com"]
     named = Snapshot(day="d", browsers_connected=1, browser_domains=[],
                      ipc_clients=[{"browser": "chrome", "version": "0.2.0"}])
-    assert vm.browser_lines(named) == ["chrome · 0.2.0", "Connected: no tracked site in focus"]
+    lines = vm.browser_lines(named)
+    assert lines[:2] == ["chrome · 0.2.0", "Connected: no tracked site in focus"]
+    # ...plus one line about the extension itself: 0.2.0 is not what this
+    # build ships, so it says the loaded copy is old and where to reload it.
+    assert len(lines) == 3
+    assert "out of date" in lines[-1]
     assert any("17846" in line for line in vm.link_lines(snapshot))
     assert any("12" in line for line in vm.link_lines(snapshot))
 

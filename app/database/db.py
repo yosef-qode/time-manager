@@ -26,7 +26,7 @@ from app.core.types import RuleState
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 _SCHEMA_SQL = (Path(__file__).with_name("schema.sql")).read_text(encoding="utf-8")
 
 # v4 (weekly limits): SQLite cannot relax a table CHECK in place, so an
@@ -342,6 +342,8 @@ class Database:
             self._migrate_study_exclusions()
         if current < 16:
             self._migrate_website_targets()
+        if current < 17:
+            self._migrate_game_executables()
         self._migrate_away_pause_default()
         self._migrate_default_font()
         if current < SCHEMA_VERSION:
@@ -350,6 +352,48 @@ class Database:
                 (SCHEMA_VERSION, utcnow_iso()),
             )
         self._conn.commit()
+
+    def _migrate_game_executables(self) -> None:
+        """v16 -> v17: a game rule covers the whole game, not just one process.
+
+        A rule made against `leagueclientux.exe` only ever limited the launcher;
+        the match process slipped past it. Every GAME rule whose target is a
+        known process gains the rest of that game's processes in
+        `extra_executables`. Additive: nothing he added himself is removed.
+        """
+        assert self._conn is not None
+        from app.core.detection.known import known_executables_for
+        import json as _json
+
+        columns = {row["name"] for row in self._conn.execute("PRAGMA table_info(rules)")}
+        if "extra_executables" not in columns:
+            return          # a schema older than v4 has no such column yet
+        rows = self._conn.execute(
+            "SELECT id,target,extra_executables FROM rules WHERE type='GAME'"
+        ).fetchall()
+        changed = 0
+        for row in rows:
+            target = str(row["target"] or "")
+            known = known_executables_for(target)
+            if not known:
+                continue
+            try:
+                existing = list(_json.loads(row["extra_executables"] or "[]"))
+            except (TypeError, ValueError):
+                existing = []
+            seen = {str(item).lower() for item in existing} | {target.lower()}
+            added = [exe for exe in known if exe.lower() not in seen]
+            if not added:
+                continue
+            merged = existing + added
+            log.info("Rule %s: game processes now covered: %s", row["id"], merged)
+            self._conn.execute(
+                "UPDATE rules SET extra_executables=?, updated_at=? WHERE id=?",
+                (_json.dumps(merged), utcnow_iso(), row["id"]),
+            )
+            changed += 1
+        if changed:
+            self._conn.commit()
 
     def _migrate_website_targets(self) -> None:
         """v15 -> v16: a website rule's target is its domain, not the URL typed.

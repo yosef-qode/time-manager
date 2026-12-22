@@ -108,6 +108,15 @@ def run_gui(db_path: str | None = None, *, notifier_out: list | None = None) -> 
     # tray, holding the profile and the browser link. Take it over here, before
     # the lock is claimed: the update applies by itself, which is what he asked
     # for, and a running sitting is never cut.
+    # Keep the extension folder Chrome was pointed at current, so an update is
+    # a Reload there rather than a new folder to find.
+    try:
+        from app.resources import sync_extension
+
+        sync_extension()
+    except Exception:  # noqa: BLE001 - never block a launch on this
+        log.warning("Could not refresh the browser extension folder.", exc_info=True)
+
     from app.core import handover
 
     db_path = getattr(service, "db_path", None)
