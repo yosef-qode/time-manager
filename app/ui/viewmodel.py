@@ -728,6 +728,11 @@ class SessionRow:
     waiting: bool = False
     #: True when the sitting no longer matches the plan entry it came from.
     edited: bool = False
+    #: True when the queue moved this sitting off its clock time. The label then
+    #: shows when it will really run, and `scheduled_label` keeps the plan's own
+    #: time so the row can say both.
+    shifted: bool = False
+    scheduled_label: str = ""
     #: Where the time went, worded as an estimate. Empty when nothing is
     #: recorded yet: an unrecorded sitting is not a zero.
     focus_label: str = ""
@@ -777,6 +782,10 @@ def sessions_view(snapshot, now: datetime | None = None) -> SessionsView:
     totals_by_key = getattr(snapshot, "study_activity", None) or {}
     active = getattr(snapshot, "study_active", None)
     active_id = active.get("id") if isinstance(active, dict) else None
+    # When sittings run as a queue, the snapshot carries where each one really
+    # sits in the day. Without it the screen falls back to clock times, which is
+    # the fixed-window behaviour every profile had before the option existed.
+    sequence = getattr(snapshot, "study_sequence", None) or {}
 
     today: list[SessionRow] = []
     missed: list[SessionRow] = []
@@ -805,15 +814,24 @@ def sessions_view(snapshot, now: datetime | None = None) -> SessionsView:
             edited=bool(item.get("edited")),
             focus_label=focus_label(totals_by_key.get(session_key(item))),
         )
+        slot = sequence.get(str(item.get("id"))) if sequence else None
+        if slot:
+            queue_start = str(slot.get("starts_at") or start)
+            if queue_start != start:
+                row = replace(row, time_label=queue_start, shifted=True,
+                              scheduled_label=start)
         if day < today_key:
             # An older sitting that never ran keeps its place in history but
             # says so: "not started", never a finished sitting that did nothing.
             past.append(replace(row, not_started=True) if not row.focus_label else row)
         elif day == today_key:
-            started_minutes = _minutes(start)
-            end_minutes = started_minutes + duration // 60
-            now_minutes = now.hour * 60 + now.minute
-            if row.active or end_minutes > now_minutes:
+            if slot:
+                # In a queue a sitting whose clock time has passed is still
+                # ahead of him: only the sitting the queue has spent is done.
+                done = bool(slot.get("done"))
+            else:
+                done = _minutes(start) + duration // 60 <= now.hour * 60 + now.minute
+            if row.active or not done:
                 today.append(row)
             elif not row.focus_label:
                 # Its window is over and nothing was ever recorded for it: it

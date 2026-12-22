@@ -28,6 +28,15 @@ name: Windows portable build
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish releases (v<version> and latest). Off builds the zip and keeps it as a workflow artifact only."
+        type: boolean
+        default: true
+      update_latest:
+        description: "Also move the stable 'latest' download to this build. Turn off to publish a versioned release only."
+        type: boolean
+        default: true
   push:
     branches: [main]
 
@@ -62,6 +71,7 @@ jobs:
       # publish step cannot fail on sys.path or a missing module: the artifact
       # is the source of truth.
       - name: Publish the portable zip as a release asset
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -84,6 +94,7 @@ jobs:
       # A moving "latest" release, so the download URL never changes and the
       # app has one fixed place to ask whether a newer build exists.
       - name: Publish the stable latest download
+        if: ${{ github.event_name != 'workflow_dispatch' || (inputs.publish && inputs.update_latest) }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

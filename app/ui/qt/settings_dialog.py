@@ -23,6 +23,8 @@ from PySide6.QtWidgets import (
 
 from pathlib import Path
 
+from PySide6.QtCore import Qt
+
 from app.config.settings import save_settings
 from app.core.study.pomodoro import PRESETS
 from app.i18n import current_language, tr
@@ -43,6 +45,25 @@ def _hint(text: str) -> QLabel:
     return widget
 
 
+def _form(box: QGroupBox) -> QFormLayout:
+    """One shape for every group on this page.
+
+    The page is read top to bottom, so the rows need a rhythm: the same gutter
+    inside every box, the same space between a label and its control, and the
+    same 8 px between rows. Qt's defaults gave each box its own metrics, which
+    is why the labels did not line up from one group to the next.
+    """
+    layout = QFormLayout(box)
+    layout.setContentsMargins(14, 16, 14, 12)
+    layout.setHorizontalSpacing(14)
+    layout.setVerticalSpacing(8)
+    layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+    layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.DontWrapRows)
+    layout.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    layout.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+    return layout
+
+
 def _say(widget: QLabel, text: str, role: str = "") -> None:
     """Set a message and its severity; the stylesheet owns the colour."""
     widget.setText(text)
@@ -56,7 +77,11 @@ class SettingsDialog(QDialog):
     def __init__(self, service: AgentService, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.service = service
-        self.setMinimumSize(480, 320)
+        # Wide enough for a full sentence of hint text without the column
+        # folding every four words, and tall enough to show the study groups
+        # together instead of one at a time.
+        self.setMinimumSize(560, 420)
+        self.resize(600, 720)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(16, 16, 16, 12)
@@ -75,7 +100,7 @@ class SettingsDialog(QDialog):
 
         # ----------------------------------------------------------- language
         self.language_box = QGroupBox()
-        language_form = QFormLayout(self.language_box)
+        language_form = _form(self.language_box)
         self.language_combo = ComboBox()
         for code, name in language_choices():
             self.language_combo.addItem(name, code)
@@ -93,7 +118,7 @@ class SettingsDialog(QDialog):
 
         # -------------------------------------------------------- appearance
         self.appearance_box = QGroupBox()
-        appearance_form = QFormLayout(self.appearance_box)
+        appearance_form = _form(self.appearance_box)
         self.theme_combo = ComboBox()
         for choice in theme_choices():
             self.theme_combo.addItem(tr(f"set.theme_{choice}"), choice)
@@ -111,7 +136,7 @@ class SettingsDialog(QDialog):
 
         # ------------------------------------------------------ monitoring
         self.monitor_box = QGroupBox()
-        form = QFormLayout(self.monitor_box)
+        form = _form(self.monitor_box)
         self.interval = plain_field(QSpinBox())
         self.interval.setRange(1, 60)
         self.interval.setSuffix(tr("set.suffix_seconds"))
@@ -166,7 +191,7 @@ class SettingsDialog(QDialog):
 
         # ------------------------------------------------------- browser link
         self.browser_box = QGroupBox()
-        browser_layout = QFormLayout(self.browser_box)
+        browser_layout = _form(self.browser_box)
 
         self.port = plain_field(QSpinBox())
         self.port.setRange(1024, 65535)
@@ -216,7 +241,7 @@ class SettingsDialog(QDialog):
 
         # ------------------------------------------------------------ general
         self.general_box = QGroupBox()
-        general_form = QFormLayout(self.general_box)
+        general_form = _form(self.general_box)
         self.startup = QCheckBox()
         self.startup.setChecked(bool(service.settings.launch_at_startup))
         general_form.addRow("", self.startup)
@@ -253,7 +278,7 @@ class SettingsDialog(QDialog):
 
         # ---------------------------------------------------------- study sound
         self.sound_box = QGroupBox()
-        sound_form = QFormLayout(self.sound_box)
+        sound_form = _form(self.sound_box)
         self.sound_enabled = QCheckBox()
         self.sound_enabled.setChecked(service.study_sound_enabled())
         self.sound_enabled.toggled.connect(self._toggle_sound)
@@ -281,7 +306,7 @@ class SettingsDialog(QDialog):
 
         # ------------------------------------------------- study pause + cycle
         self.cycle_box = QGroupBox()
-        cycle_form = QFormLayout(self.cycle_box)
+        cycle_form = _form(self.cycle_box)
 
         self.pause_after = plain_field(QSpinBox())
         self.pause_after.setRange(0, 240)
@@ -291,6 +316,16 @@ class SettingsDialog(QDialog):
         cycle_form.addRow(self._pause_label, self.pause_after)
         self.pause_hint = _hint("")
         cycle_form.addRow("", self.pause_hint)
+
+        # The queue: a sitting that starts late keeps its full length, and the
+        # next one begins when it ends. Off by default, so every existing
+        # profile keeps the fixed windows it has.
+        self.sequence_sessions = QCheckBox()
+        self.sequence_sessions.setChecked(service.study_sessions_in_sequence())
+        self.sequence_sessions.toggled.connect(self._save_sequence)
+        cycle_form.addRow("", self.sequence_sessions)
+        self.sequence_hint = _hint("")
+        cycle_form.addRow("", self.sequence_hint)
 
         config = service.study_pomodoro()
         self.pomodoro_enabled = QCheckBox()
@@ -333,7 +368,7 @@ class SettingsDialog(QDialog):
 
         # ------------------------------------------------- strict protection
         self.protect_box = QGroupBox()
-        protect_form = QFormLayout(self.protect_box)
+        protect_form = _form(self.protect_box)
         self.watchdog = QCheckBox()
         self.watchdog.setChecked(bool(service.settings.strict_watchdog))
         self.watchdog.setEnabled(service.watchdog.available)
@@ -463,6 +498,8 @@ class SettingsDialog(QDialog):
         self.cycle_box.setTitle(tr("set.group_study_cycle"))
         self._pause_label.setText(tr("set.study_pause_after"))
         self.pause_hint.setText(tr("set.study_pause_off"))
+        self.sequence_sessions.setText(tr("set.study_sequence"))
+        self.sequence_hint.setText(tr("set.study_sequence_hint"))
         self.pomodoro_enabled.setText(tr("set.study_pomodoro"))
         self._work_label.setText(tr("set.study_pomodoro_work"))
         self._break_label.setText(tr("set.study_pomodoro_break"))
@@ -563,6 +600,11 @@ class SettingsDialog(QDialog):
     def _save_pause_after(self, minutes: int) -> None:
         """How long nobody at the machine pauses a session. 0 keeps it running."""
         self.service.set_study_away_pause_seconds(int(minutes) * 60)
+        _say(self.message, "")
+
+    def _save_sequence(self, enabled: bool) -> None:
+        """Sittings run as a queue, or each against its own clock window."""
+        self.service.set_study_sessions_in_sequence(bool(enabled))
         _say(self.message, "")
 
     def _save_cycle(self) -> None:

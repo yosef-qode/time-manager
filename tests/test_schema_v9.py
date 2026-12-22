@@ -84,7 +84,11 @@ def test_the_upgrade_adds_the_new_columns_and_the_schedule_table(upgraded):
         "SELECT name FROM sqlite_master WHERE type='table'")}
     assert "study_schedules" in tables
     version = upgraded.conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
-    assert version == SCHEMA_VERSION == 9
+    assert version == SCHEMA_VERSION == 10
+    # v10: a sitting can remember when it actually began, for the queue.
+    pause_columns = {row["name"] for row in upgraded.conn.execute(
+        "PRAGMA table_info(study_pauses)")}
+    assert "started_at" in pause_columns
 
 
 def test_nothing_he_had_is_lost_or_changed(upgraded):

@@ -153,10 +153,47 @@ def _moment(value: str | None) -> datetime | None:
     return parsed if parsed.tzinfo is not None else parsed.astimezone()
 
 
+def _frozen(state: StudyPauseState, now: datetime) -> tuple[int, int, bool, int]:
+    """One sitting's frozen time at `now`.
+
+    Returns (paused now, waiting now, waiting, given back): the two live
+    amounts, whether the wait is live, and the total the sitting has been given
+    back so far, stored plus live.
+    """
+    paused_since = _moment(state.paused_since)
+    break_end = _moment(state.break_ends_at)
+    paused_now = max(0, int((now - paused_since).total_seconds())) if paused_since else 0
+    waiting = break_end is not None and now >= break_end
+    waiting_now = max(0, int((now - break_end).total_seconds())) if waiting else 0
+    given_back = (int(state.paused_seconds) + paused_now
+                  + int(state.waited_seconds) + waiting_now)
+    return paused_now, waiting_now, waiting, given_back
+
+
+def _active_item(session: StudySession, started: datetime,
+                 state: StudyPauseState, now: datetime) -> ActiveSession:
+    """One sitting as the caller sees it, with the clock already worked out."""
+    paused_now, waiting_now, waiting, given_back = _frozen(state, now)
+    elapsed = int((now - started).total_seconds()) - given_back
+    return ActiveSession(
+        session=session,
+        started=started,
+        ends=started + timedelta(seconds=session.duration_seconds + given_back),
+        elapsed_seconds=max(0, elapsed),
+        remaining_seconds=max(0, session.duration_seconds - elapsed),
+        paused_seconds=int(state.paused_seconds) + paused_now,
+        paused=state.paused_since is not None,
+        waited_seconds=int(state.waited_seconds) + waiting_now,
+        waiting=waiting,
+        waiting_seconds=waiting_now,
+    )
+
+
 def active_session(
     sessions: list[StudySession],
     now: datetime,
     states: dict[str, StudyPauseState] | None = None,
+    sequential: bool = False,
 ) -> ActiveSession | None:
     """The session running (or paused, or waiting) at `now`, or None.
 
@@ -169,7 +206,13 @@ def active_session(
     and within each group the earliest start wins. That single rule gives the
     behaviour asked for: a sitting that is paused or waiting never fights the
     sitting that starts after it, and the answer is stable from tick to tick.
+
+    `sequential` hands the question to the day's queue instead: each sitting
+    begins when its turn comes and keeps its full length from that moment, so
+    only one sitting can ever be the current one.
     """
+    if sequential:
+        return sequence_session(sessions, now, states)
     today = local_day_str(now)
     states = states or {}
     running: list[ActiveSession] = []
@@ -181,33 +224,9 @@ def active_session(
         if started > now:
             continue
         state = states.get(session_key(session), StudyPauseState())
-        paused_since = _moment(state.paused_since)
-        break_end = _moment(state.break_ends_at)
-        paused_now = max(0, int((now - paused_since).total_seconds())) if paused_since else 0
-        waiting = break_end is not None and now >= break_end
-        waiting_now = max(0, int((now - break_end).total_seconds())) if waiting else 0
-        given_back = int(state.paused_seconds) + paused_now + int(state.waited_seconds) + waiting_now
-        elapsed = int((now - started).total_seconds()) - given_back
-        remaining = session.duration_seconds - elapsed
-        if remaining <= 0:
+        item = _active_item(session, started, state, now)
+        if item.remaining_seconds <= 0:
             continue
-        ends = (
-            now + timedelta(seconds=remaining)
-            if (paused_since is not None or waiting)
-            else started + timedelta(seconds=session.duration_seconds + given_back)
-        )
-        item = ActiveSession(
-            session=session,
-            started=started,
-            ends=ends,
-            elapsed_seconds=max(0, elapsed),
-            remaining_seconds=max(0, remaining),
-            paused_seconds=int(state.paused_seconds) + paused_now,
-            paused=paused_since is not None,
-            waited_seconds=int(state.waited_seconds) + waiting_now,
-            waiting=waiting,
-            waiting_seconds=waiting_now,
-        )
         (frozen if (item.paused or item.waiting) else running).append(item)
     group = running or frozen
     if not group:
@@ -216,8 +235,109 @@ def active_session(
     return group[0]
 
 
-def next_session(sessions: list[StudySession], now: datetime) -> ActiveSession | None:
+@dataclass(frozen=True)
+class SequenceSlot:
+    """One sitting as the day's queue places it.
+
+    `starts` is when it actually begins: its own clock time, or later when the
+    sitting before it overran. `begun` says it has started at all, so a sitting
+    the queue has not reached is waiting, not missed; `done` says its time is
+    spent.
+    """
+
+    session: StudySession
+    starts: datetime
+    ends: datetime
+    begun: bool
+    done: bool
+
+
+def _day_sessions(sessions: list[StudySession], now: datetime,
+                  states: dict[str, StudyPauseState]) -> list[StudySession]:
+    """Today's sittings in clock order, plus yesterday's if one is still open.
+
+    Yesterday is included only when it actually began, so a queue that ran past
+    midnight keeps the sitting it is in the middle of instead of dropping it at
+    00:00. An unstarted sitting from yesterday stays out: it never ran, and it
+    must not start now.
+    """
+    today = local_day_str(now)
+    yesterday = (now.date() - timedelta(days=1)).isoformat()
+    out: list[StudySession] = []
+    for session in sessions:
+        if not session.enabled:
+            continue
+        if session.date == today:
+            out.append(session)
+        elif session.date == yesterday:
+            state = states.get(session_key(session))
+            if state is not None and state.started_at:
+                out.append(session)
+    out.sort(key=lambda item: (item.date, item.start_minute(), item.id or 0))
+    return out
+
+
+def day_chain(sessions: list[StudySession], now: datetime,
+              states: dict[str, StudyPauseState] | None = None) -> list[SequenceSlot]:
+    """Today's sittings as a queue: when each really starts and really ends.
+
+    A sitting with a recorded start keeps it, which is what survives a restart.
+    One the queue has reached but never began starts now and keeps its whole
+    length; the clock moving on takes nothing off it. One the queue has not
+    reached waits for the sitting before it, and for its own clock time if that
+    is later - the queue only ever delays a sitting, never brings it forward.
+
+    Time a sitting gave back (an absence pause, a wait at «كمل») lengthens the
+    sitting and therefore pushes everything after it, which is the point.
+    """
+    states = states or {}
+    slots: list[SequenceSlot] = []
+    cursor: datetime | None = None
+    for session in _day_sessions(sessions, now, states):
+        state = states.get(session_key(session), StudyPauseState())
+        scheduled = _start_moment(session)
+        earliest = max(scheduled, cursor) if cursor is not None else scheduled
+        recorded = _moment(state.started_at)
+        if recorded is not None:
+            starts = recorded
+        elif earliest <= now:
+            starts = now
+        else:
+            starts = earliest
+        begun = recorded is not None or earliest <= now
+        given_back = _frozen(state, now)[3] if begun else 0
+        ends = starts + timedelta(seconds=session.duration_seconds + given_back)
+        done = begun and ends <= now
+        slots.append(SequenceSlot(session=session, starts=starts, ends=ends,
+                                  begun=begun, done=done))
+        if begun:
+            cursor = ends
+    return slots
+
+
+def sequence_session(sessions: list[StudySession], now: datetime,
+                     states: dict[str, StudyPauseState] | None = None) -> ActiveSession | None:
+    """The sitting the queue has reached at `now`, or None."""
+    states = states or {}
+    for slot in day_chain(sessions, now, states):
+        if not slot.begun or slot.done:
+            continue
+        state = states.get(session_key(slot.session), StudyPauseState())
+        return _active_item(slot.session, slot.starts, state, now)
+    return None
+
+
+def next_session(
+    sessions: list[StudySession],
+    now: datetime,
+    states: dict[str, StudyPauseState] | None = None,
+    sequential: bool = False,
+) -> ActiveSession | None:
     """The next sitting that has not started yet, or None."""
+    if sequential:
+        pending = sequence_next(sessions, now, states)
+        if pending is not None:
+            return pending
     best: ActiveSession | None = None
     for session in sessions:
         if not session.enabled:
@@ -234,6 +354,23 @@ def next_session(sessions: list[StudySession], now: datetime) -> ActiveSession |
                 remaining_seconds=session.duration_seconds,
             )
     return best
+
+
+def sequence_next(sessions: list[StudySession], now: datetime,
+                  states: dict[str, StudyPauseState] | None = None) -> ActiveSession | None:
+    """The next sitting the queue will reach today, or None."""
+    states = states or {}
+    for slot in day_chain(sessions, now, states):
+        if slot.done or slot.starts <= now:
+            continue
+        return ActiveSession(
+            session=slot.session,
+            started=slot.starts,
+            ends=slot.ends,
+            elapsed_seconds=0,
+            remaining_seconds=slot.session.duration_seconds,
+        )
+    return None
 
 
 # ------------------------------------------------------------------- machine
@@ -255,6 +392,7 @@ class StudySessionMachine:
         web_connected=None,
         mode: StudyMode | str | None = None,
         block_instead_of_close: bool | None = None,
+        sequential: bool | None = None,
     ) -> None:
         self._db = db
         self._clock = clock
@@ -275,6 +413,9 @@ class StudySessionMachine:
         if block_instead_of_close is not None:
             mode = StudyMode.OVERLAY if block_instead_of_close else StudyMode.STRICT_CLOSE
         self._mode_override = StudyMode.parse(mode) if mode is not None else None
+        #: None = read `study_sessions_in_sequence` from the database on every
+        #: tick, so the switch takes effect without a restart. Tests pin it.
+        self._sequential_override = None if sequential is None else bool(sequential)
         #: True when the browser extension is connected and can enforce a
         #: website setting. None means "assume it is": a study sitting must not
         #: start closing browsers because a caller did not say.
@@ -334,13 +475,23 @@ class StudySessionMachine:
             return max(0, int(self._pause_after))
         return max(0, int(self._db.get_setting("study_away_pause_seconds", 120) or 0))
 
+    def sequential(self) -> bool:
+        """Whether sittings run as a queue instead of against clock windows."""
+        if self._sequential_override is not None:
+            return self._sequential_override
+        return bool(self._db.get_setting("study_sessions_in_sequence", False))
+
     def current(self) -> ActiveSession | None:
         return active_session(
-            self.sessions(), self._clock.local_now().astimezone(), self.states()
+            self.sessions(), self._clock.local_now().astimezone(), self.states(),
+            sequential=self.sequential(),
         )
 
     def upcoming(self) -> ActiveSession | None:
-        return next_session(self.sessions(), self._clock.local_now().astimezone())
+        return next_session(
+            self.sessions(), self._clock.local_now().astimezone(), self.states(),
+            sequential=self.sequential(),
+        )
 
     def interval(self, active: ActiveSession) -> PomodoroInterval | None:
         """The interval running now. A waiting sitting is between intervals."""
@@ -380,7 +531,10 @@ class StudySessionMachine:
     # ------------------------------------------------------------------- tick
     def tick(self, snapshot: SystemSnapshot) -> StudyTick:
         now = self._clock.local_now().astimezone()
-        active = active_session(self.sessions(), now, self.states())
+        sequential = self.sequential()
+        if sequential:
+            self._stamp_sequence_start(now)
+        active = active_session(self.sessions(), now, self.states(), sequential=sequential)
         previous_phase = self._phase
         previous_key = self._key
 
@@ -422,7 +576,11 @@ class StudySessionMachine:
             ended_now = True
             self._audit("STUDY_SESSION_ENDED", "info",
                         f"{previous_key} replaced by {active.key}")
-            self._abandon_frozen_time(previous_key)
+            if not sequential:
+                # A queue keeps the finished sitting's start: it is the record
+                # that the sitting ran, and dropping it would put the sitting
+                # back in front of the queue.
+                self._abandon_frozen_time(previous_key)
         if previous_phase is None or previous_phase is SessionPhase.IDLE:
             started_now = True
             self._audit(
@@ -564,6 +722,30 @@ class StudySessionMachine:
         )
 
     # --------------------------------------------------------------- helpers
+    def _stamp_sequence_start(self, now: datetime) -> None:
+        """Record the moment the queue's next sitting actually began.
+
+        The first sitting the queue has reached and that has no recorded start
+        is the one running now: its start is this tick. Writing it once is what
+        gives the sitting its full length, and what lets a restart in the
+        middle of the day come back to the same clock instead of restarting it.
+        """
+        states = self.states()
+        for slot in day_chain(self.sessions(), now, states):
+            key = session_key(slot.session)
+            state = states.get(key)
+            if state is not None and state.started_at:
+                continue
+            if not slot.begun:
+                return
+            self._db.set_study_state(
+                key, replace(state or StudyPauseState(),
+                             started_at=slot.starts.replace(microsecond=0).isoformat()),
+            )
+            self._audit("STUDY_SESSION_SEQUENCE_START", "info",
+                        f"{key}: began at {slot.starts.strftime('%H:%M')} in the queue")
+            return
+
     def _classify(self, active: ActiveSession, snapshot: SystemSnapshot) -> StudyActivity:
         return classify(
             state=self._probe.snapshot(),

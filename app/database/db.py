@@ -23,7 +23,7 @@ from app.core.types import RuleState
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 _SCHEMA_SQL = (Path(__file__).with_name("schema.sql")).read_text(encoding="utf-8")
 
 # v4 (weekly limits): SQLite cannot relax a table CHECK in place, so an
@@ -119,6 +119,7 @@ CREATE TABLE IF NOT EXISTS study_pauses (
     paused_since   TEXT NULL,
     waited_seconds INTEGER NOT NULL DEFAULT 0,
     break_ends_at  TEXT NULL,
+    started_at     TEXT NULL,
     updated_at     TEXT NOT NULL
 );
 """
@@ -219,6 +220,11 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "study_pomodoro_work_seconds": 25 * 60,
     "study_pomodoro_break_seconds": 5 * 60,
     "study_pomodoro_cycles": 4,
+    # Sessions run one after another instead of each against its own clock
+    # window: a sitting that starts late still gets its full length, and the
+    # next one begins when it ends. Off by default, and off is the fixed
+    # windows every profile already has.
+    "study_sessions_in_sequence": False,
     # --- Study sound -------------------------------------------------------
     # On by default: a session has rain without him choosing anything. The
     # path is "" while he is using the built-in loop.
@@ -308,6 +314,8 @@ class Database:
             self._migrate_study_plan_fingerprint()
         if current < 9:
             self._migrate_study_schedules()
+        if current < 10:
+            self._migrate_study_sequence()
         if current < SCHEMA_VERSION:
             self._conn.execute(
                 "INSERT OR REPLACE INTO schema_version(version, applied_at) VALUES(?, ?)",
@@ -397,6 +405,23 @@ class Database:
                 self._conn.execute(
                     f"ALTER TABLE study_pauses ADD COLUMN {name} {ddl}"  # noqa: S608
                 )
+        self._conn.commit()
+
+    def _migrate_study_sequence(self) -> None:
+        """v9 -> v10: remember when a sitting actually began.
+
+        Additive and idempotent: one nullable column, read only when sessions
+        run in sequence. A profile that never turns the option on reads exactly
+        as it did before, and an older build opens the same file and ignores
+        the column.
+        """
+        assert self._conn is not None
+        columns = {row["name"] for row in self._conn.execute(
+            "PRAGMA table_info(study_pauses)")}
+        if "started_at" in columns:
+            return
+        log.info("Migrating the study pauses table to schema v10 (actual start).")
+        self._conn.execute("ALTER TABLE study_pauses ADD COLUMN started_at TEXT NULL")
         self._conn.commit()
 
     def _migrate_study_plan_fingerprint(self) -> None:
@@ -1008,7 +1033,8 @@ class Database:
                    FROM study_activity WHERE session_key=?""", (str(old_key),),
             ).fetchone()
             state = self.conn.execute(
-                """SELECT paused_seconds,paused_since,waited_seconds,break_ends_at
+                """SELECT paused_seconds,paused_since,waited_seconds,break_ends_at,
+                          started_at
                    FROM study_pauses WHERE session_key=?""", (str(old_key),),
             ).fetchone()
             if activity is not None:
@@ -1040,10 +1066,12 @@ class Database:
                 if existing is None:
                     self.conn.execute(
                         """INSERT INTO study_pauses(session_key,paused_seconds,
-                           paused_since,waited_seconds,break_ends_at,updated_at)
-                           VALUES(?,?,?,?,?,?)""",
+                           paused_since,waited_seconds,break_ends_at,started_at,
+                           updated_at)
+                           VALUES(?,?,?,?,?,?,?)""",
                         (str(new_key), int(state["paused_seconds"]), state["paused_since"],
-                         int(state["waited_seconds"]), state["break_ends_at"], utcnow_iso()),
+                         int(state["waited_seconds"]), state["break_ends_at"],
+                         state["started_at"], utcnow_iso()),
                     )
                 self.conn.execute("DELETE FROM study_pauses WHERE session_key=?",
                                   (str(old_key),))
@@ -1055,7 +1083,8 @@ class Database:
         """One sitting's frozen time (zeros when nothing was ever recorded)."""
         with self._lock:
             row = self.conn.execute(
-                """SELECT paused_seconds,paused_since,waited_seconds,break_ends_at
+                """SELECT paused_seconds,paused_since,waited_seconds,break_ends_at,
+                          started_at
                    FROM study_pauses WHERE session_key=?""",
                 (str(session_key),),
             ).fetchone()
@@ -1068,15 +1097,18 @@ class Database:
         with self._lock:
             self.conn.execute(
                 """INSERT INTO study_pauses(session_key,paused_seconds,paused_since,
-                                            waited_seconds,break_ends_at,updated_at)
-                   VALUES(?,?,?,?,?,?) ON CONFLICT(session_key) DO UPDATE SET
+                                            waited_seconds,break_ends_at,started_at,
+                                            updated_at)
+                   VALUES(?,?,?,?,?,?,?) ON CONFLICT(session_key) DO UPDATE SET
                    paused_seconds=excluded.paused_seconds,
                    paused_since=excluded.paused_since,
                    waited_seconds=excluded.waited_seconds,
                    break_ends_at=excluded.break_ends_at,
+                   started_at=excluded.started_at,
                    updated_at=excluded.updated_at""",
                 (str(session_key), max(0, int(state.paused_seconds)), state.paused_since,
-                 max(0, int(state.waited_seconds)), state.break_ends_at, utcnow_iso()),
+                 max(0, int(state.waited_seconds)), state.break_ends_at,
+                 state.started_at, utcnow_iso()),
             )
             self.conn.commit()
 
@@ -1089,7 +1121,8 @@ class Database:
         """Every stored sitting state, keyed the way sessions are keyed."""
         with self._lock:
             rows = self.conn.execute(
-                """SELECT session_key,paused_seconds,paused_since,waited_seconds,break_ends_at
+                """SELECT session_key,paused_seconds,paused_since,waited_seconds,
+                          break_ends_at,started_at
                    FROM study_pauses"""
             ).fetchall()
         return {str(row["session_key"]): _study_state(row) for row in rows}
@@ -1450,9 +1483,15 @@ class Database:
 
 def _study_state(row) -> StudyPauseState:
     """A study_pauses row as the state model."""
+    keys = row.keys() if hasattr(row, "keys") else ()
     return StudyPauseState(
         paused_seconds=int(row["paused_seconds"] or 0),
         paused_since=str(row["paused_since"]) if row["paused_since"] else None,
         waited_seconds=int(row["waited_seconds"] or 0),
         break_ends_at=str(row["break_ends_at"]) if row["break_ends_at"] else None,
+        # A row read by an older query, or one written before schema v10, has
+        # no start: the sitting has not begun under a sequence, which is what
+        # an absent value means everywhere else.
+        started_at=(str(row["started_at"]) if "started_at" in keys and row["started_at"]
+                    else None),
     )

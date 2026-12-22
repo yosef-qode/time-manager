@@ -66,6 +66,7 @@ from app.core.study.runner import (
     ActiveSession,
     StudySessionMachine,
     active_session,
+    day_chain,
     next_session,
     session_key,
 )
@@ -179,6 +180,13 @@ class Snapshot:
     study_active: dict | None = None
     study_next: dict | None = None
     study_count: int = 0
+    #: True when sittings run as a queue. The sessions screen needs it to know
+    #: that a sitting whose clock time has passed is still ahead, not finished.
+    study_sequential: bool = False
+    #: Per-sitting place in today's queue, keyed by the sitting's id: when it
+    #: really starts and ends, and whether its time is spent. Empty when the
+    #: queue is off, which is why the screen falls back to clock times.
+    study_sequence: dict[str, dict] = field(default_factory=dict)
     #: The app a running session is covering right now, if any.
     study_block: dict | None = None
     #: Per-sitting focus totals, keyed "date|start|subject|name". Absent means
@@ -255,6 +263,9 @@ class Snapshot:
                 "next": dict(self.study_next) if self.study_next else None,
                 "block": dict(self.study_block) if self.study_block else None,
                 "activity": {key: dict(value) for key, value in self.study_activity.items()},
+                "sequential": bool(self.study_sequential),
+                "sequence": {key: dict(value)
+                             for key, value in self.study_sequence.items()},
             },
             "storage": {"db_path": self.db_path, "profile_dir": self.profile_dir},
             "security": dict(self.security),
@@ -970,6 +981,17 @@ class AgentService:
         if self.db is not None:
             self.db.set_setting("study_away_pause_seconds", max(0, int(seconds)))
 
+    def study_sessions_in_sequence(self) -> bool:
+        """Whether sittings run as a queue instead of against clock windows."""
+        if self.db is None:
+            return False
+        return bool(self.db.get_setting("study_sessions_in_sequence", False))
+
+    def set_study_sessions_in_sequence(self, enabled: bool) -> None:
+        """Turn the queue on or off. Off is the fixed windows, unchanged."""
+        if self.db is not None:
+            self.db.set_setting("study_sessions_in_sequence", bool(enabled))
+
     def study_mode(self) -> StudyMode:
         """Strict close or Overlay. Absent setting reads as Strict close."""
         if self.db is None:
@@ -1494,7 +1516,8 @@ class AgentService:
                 now_local = self.clock.local_now().astimezone()
                 config = PomodoroConfig.from_settings(self.db.get_setting)
                 pauses = self.db.list_study_states()
-                active = active_session(enabled, now_local, pauses)
+                sequential = self.study_sessions_in_sequence()
+                active = active_session(enabled, now_local, pauses, sequential=sequential)
                 interval = None
                 if active is not None and not active.waiting:
                     # A waiting sitting is between intervals: there is nothing
@@ -1504,7 +1527,20 @@ class AgentService:
                         session_remaining_seconds=active.remaining_seconds,
                     )
                 snap.study_active = _session_payload(active, interval, config)
-                snap.study_next = _session_payload(next_session(enabled, now_local))
+                snap.study_next = _session_payload(
+                    next_session(enabled, now_local, pauses, sequential=sequential)
+                )
+                snap.study_sequential = sequential
+                if sequential:
+                    snap.study_sequence = {
+                        str(slot.session.id): {
+                            "starts_at": slot.starts.strftime("%H:%M"),
+                            "ends_at": slot.ends.strftime("%H:%M"),
+                            "done": slot.done,
+                        }
+                        for slot in day_chain(enabled, now_local, pauses)
+                        if slot.session.id is not None
+                    }
                 snap.study_activity = self.db.list_study_activity()
             except Exception:  # noqa: BLE001 - a broken plan must not hide status
                 log.debug("Could not read the study sessions.", exc_info=True)

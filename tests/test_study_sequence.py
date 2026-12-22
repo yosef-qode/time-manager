@@ -1,0 +1,345 @@
+"""Sessions as a queue: a late start keeps its full length, and the next waits.
+
+The option is off by default, so the first test here is the one that matters
+most: with it off, a sitting that starts late still only gets what is left of
+its own window, exactly as it did before the option existed.
+"""
+
+from dataclasses import replace
+from datetime import datetime
+from types import SimpleNamespace
+
+import pytest
+
+from app.core.clock import FakeClock
+from app.core.enforcement.closer import ProcessCloser
+from app.core.monitoring.processes import ProcessInfo, SystemSnapshot
+from app.core.study.models import StudyPauseState, StudySession
+from app.core.study.policy import AllowlistPolicy
+from app.core.study.runner import (
+    SessionPhase,
+    StudySessionMachine,
+    active_session,
+    day_chain,
+    next_session,
+    session_key,
+)
+from app.database.db import Database
+from app.i18n import tr
+from app.ui.viewmodel import sessions_view
+
+
+class FakeController:
+    """Records closes instead of touching a real process."""
+
+    def __init__(self) -> None:
+        self.alive_pids = {10, 11}
+        self.close_requests: list[int] = []
+        self.forced: list[int] = []
+
+    def alive(self, pid: int) -> bool:
+        return pid in self.alive_pids
+
+    def name_of(self, pid: int) -> str:
+        return f"pid{pid}"
+
+    def request_close(self, pid: int) -> bool:
+        self.close_requests.append(pid)
+        self.alive_pids.discard(pid)
+        return True
+
+    def force_close(self, pid: int) -> bool:
+        self.forced.append(pid)
+        self.alive_pids.discard(pid)
+        return True
+
+
+def session(**overrides):
+    values = dict(
+        date="2026-12-21",
+        start_time="16:00",
+        duration_seconds=3600,
+        subject="منطق",
+        name="منطق · صفحة 1 لصفحة 21",
+        pdf_path="المنطق.pdf",
+        allowed_apps=("timemanagertray.exe",),
+        counted_apps=("timemanagertray.exe",),
+    )
+    values.update(overrides)
+    return StudySession(**values)
+
+
+def present():
+    """He is at the machine: the reader in front, no idle time."""
+    return SystemSnapshot(
+        processes=(ProcessInfo(pid=11, exe="timemanagertray.exe"),),
+        foreground_pid=11,
+    )
+
+
+@pytest.fixture()
+def db(tmp_path):
+    d = Database(tmp_path / "t.db").connect()
+    # Away pauses and Pomodoro are other features' business: pin them off so a
+    # tick here is only about the queue.
+    d.set_setting("study_away_pause_seconds", 0)
+    d.set_setting("study_pomodoro_enabled", False)
+    yield d
+    d.close()
+
+
+def machine(db, clock, sequential=None):
+    return StudySessionMachine(
+        db, clock,
+        policy=AllowlistPolicy(self_pid=999),
+        closer=ProcessCloser(FakeController(), graceful_timeout=6.0),
+        away_pause_seconds=0,
+        sequential=sequential,
+    )
+
+
+def queue_on(db):
+    db.set_setting("study_sessions_in_sequence", True)
+
+
+# ------------------------------------------------------- the option is off
+def test_the_option_is_off_by_default(db):
+    assert db.get_setting("study_sessions_in_sequence", None) is False
+
+
+def test_off_a_late_start_still_gets_only_what_is_left(db):
+    """The behaviour every profile had before the option: unchanged."""
+    db.add_study_session(session())
+    now = datetime(2026, 12, 21, 16, 30).astimezone()
+    active = active_session(db.list_study_sessions(), now, db.list_study_states())
+    assert active is not None
+    assert active.remaining_seconds == 30 * 60
+    assert active.started == datetime(2026, 12, 21, 16, 0).astimezone()
+
+
+# ----------------------------------------------------------- the queue on
+def test_on_a_late_start_keeps_its_whole_length(db):
+    queue_on(db)
+    db.add_study_session(session())
+    clock = FakeClock(datetime(2026, 12, 21, 16, 30))
+    runner = machine(db, clock)
+
+    first = runner.tick(present())
+    assert first.started_now is True
+    assert first.active is not None
+    assert first.active.remaining_seconds == 3600
+
+    clock.advance(600)
+    later = runner.tick(present())
+    assert later.active is not None and later.active.remaining_seconds == 3000
+    # The start is stored, not re-derived from the clock on every tick.
+    state = db.get_study_state(session_key(db.list_study_sessions()[0]))
+    assert state.started_at == datetime(2026, 12, 21, 16, 30).astimezone().isoformat()
+
+
+def test_on_the_next_sitting_waits_for_the_one_before_it(db):
+    queue_on(db)
+    db.add_study_session(session())
+    db.add_study_session(session(start_time="17:20", duration_seconds=1800,
+                                 name="منطق · تسميع"))
+    clock = FakeClock(datetime(2026, 12, 21, 17, 0))  # an hour late
+    runner = machine(db, clock)
+
+    first = runner.tick(present())
+    assert first.active is not None
+    assert first.active.session.start_time == "16:00"
+    assert first.active.remaining_seconds == 3600
+
+    # 17:20 arrives, the second sitting's own clock time, and it does not start:
+    # the first one has not finished.
+    clock.advance(20 * 60)
+    still_first = runner.tick(present())
+    assert still_first.active is not None
+    assert still_first.active.session.start_time == "16:00"
+
+    # 18:00, the first one's real end: the second begins, with its full length.
+    clock.advance(40 * 60)
+    second = runner.tick(present())
+    assert second.active is not None
+    assert second.active.session.start_time == "17:20"
+    assert second.active.remaining_seconds == 1800
+    assert second.phase is SessionPhase.ACTIVE
+
+
+def test_on_a_restart_keeps_the_remaining_time(db):
+    queue_on(db)
+    db.add_study_session(session())
+    clock = FakeClock(datetime(2026, 12, 21, 16, 30))
+    machine(db, clock).tick(present())
+    clock.advance(600)
+
+    # The agent restarts: a new machine, the same database and the same clock.
+    restarted = machine(db, clock).tick(present())
+    assert restarted.active is not None
+    assert restarted.active.remaining_seconds == 3000
+    assert restarted.started_now is False  # adopted, not a fresh start
+
+
+def test_on_a_wait_at_continue_holds_the_whole_queue(db):
+    queue_on(db)
+    db.add_study_session(session())
+    db.add_study_session(session(start_time="17:20", duration_seconds=1800,
+                                 name="منطق · تسميع"))
+    clock = FakeClock(datetime(2026, 12, 21, 16, 30))
+    runner = machine(db, clock)
+    runner.tick(present())
+
+    # The break ended two minutes ago and he has not pressed continue.
+    first = db.list_study_sessions()[0]
+    state = db.get_study_state(session_key(first))
+    db.set_study_state(session_key(first), replace(
+        state, break_ends_at=(clock.local_now().astimezone().replace(microsecond=0)).isoformat()
+    ))
+
+    clock.advance(120)
+    waiting = runner.tick(present())
+    assert waiting.phase is SessionPhase.WAITING
+    assert waiting.active is not None and waiting.active.session.start_time == "16:00"
+
+    # Well past the second sitting's clock time, the queue is still on the
+    # first one: the wait is his, and nothing is cut or marked missed.
+    clock.advance(3 * 3600)
+    still_waiting = runner.tick(present())
+    assert still_waiting.phase is SessionPhase.WAITING
+    assert still_waiting.active is not None
+    assert still_waiting.active.session.start_time == "16:00"
+
+    # Continue: the first finishes its own remaining time, then the second runs.
+    runner.resume_break()
+    resumed = runner.tick(present())
+    assert resumed.active is not None and resumed.active.waiting is False
+    clock.advance(resumed.active.remaining_seconds + 60)
+    after = runner.tick(present())
+    assert after.active is not None and after.active.session.start_time == "17:20"
+    assert after.active.remaining_seconds == 1800
+
+
+def test_on_nothing_is_reported_as_missed(db):
+    queue_on(db)
+    db.add_study_session(session())
+    db.add_study_session(session(start_time="17:20", duration_seconds=1800,
+                                 name="منطق · تسميع"))
+    now = datetime(2026, 12, 21, 19, 0).astimezone()
+    slots = day_chain(db.list_study_sessions(), now, db.list_study_states())
+    assert [slot.begun for slot in slots] == [True, False]
+    assert [slot.done for slot in slots] == [False, False]
+    # The queue has not reached the second one, so it starts after the first.
+    assert slots[1].starts == slots[0].ends
+
+
+def test_on_the_next_sitting_reports_when_it_will_really_run(db):
+    queue_on(db)
+    db.add_study_session(session())
+    db.add_study_session(session(start_time="17:20", duration_seconds=1800,
+                                 name="منطق · تسميع"))
+    clock = FakeClock(datetime(2026, 12, 21, 17, 0))
+    runner = machine(db, clock)
+    runner.tick(present())
+    upcoming = next_session(db.list_study_sessions(), clock.local_now().astimezone(),
+                            db.list_study_states(), sequential=True)
+    assert upcoming is not None
+    assert upcoming.session.start_time == "17:20"
+    assert upcoming.started == datetime(2026, 12, 21, 18, 0).astimezone()
+
+
+def test_on_a_queue_that_runs_past_midnight_keeps_the_sitting_it_is_in(db):
+    queue_on(db)
+    db.add_study_session(session(start_time="23:30", duration_seconds=3600))
+    clock = FakeClock(datetime(2026, 12, 21, 23, 30))
+    machine(db, clock).tick(present())
+
+    clock.advance(3000)  # 00:20 the next morning, mid-sitting
+    active = active_session(db.list_study_sessions(), clock.local_now().astimezone(),
+                            db.list_study_states(), sequential=True)
+    assert active is not None
+    assert active.session.date == "2026-12-21"
+    assert active.remaining_seconds == 600
+
+
+def test_off_the_next_sitting_reports_its_own_clock_time(db):
+    db.add_study_session(session())
+    db.add_study_session(session(start_time="17:20", duration_seconds=1800,
+                                 name="منطق · تسميع"))
+    clock = FakeClock(datetime(2026, 12, 21, 17, 0))
+    machine(db, clock).tick(present())
+    upcoming = next_session(db.list_study_sessions(), clock.local_now().astimezone(),
+                            db.list_study_states())
+    assert upcoming is not None
+    assert upcoming.started == datetime(2026, 12, 21, 17, 20).astimezone()
+
+
+# ------------------------------------------------------------------- screen
+def test_a_sitting_the_queue_moved_stays_today_and_says_so(db):
+    queue_on(db)
+    db.add_study_session(session())
+    db.add_study_session(session(start_time="17:20", duration_seconds=1800,
+                                 name="منطق · تسميع"))
+    clock = FakeClock(datetime(2026, 12, 21, 16, 30))
+    runner = machine(db, clock)
+    runner.tick(present())
+
+    from app.service import _session_payload
+
+    sessions = db.list_study_sessions()
+    states = db.list_study_states()
+    active = active_session(sessions, clock.local_now().astimezone(), states,
+                            sequential=True)
+    chain = {
+        str(slot.session.id): {
+            "starts_at": slot.starts.strftime("%H:%M"),
+            "ends_at": slot.ends.strftime("%H:%M"),
+            "done": slot.done,
+        }
+        for slot in day_chain(sessions, clock.local_now().astimezone(), states)
+    }
+    snapshot_like = SimpleNamespace(
+        study_sessions=[item.to_dict() for item in sessions],
+        study_activity={},
+        study_active=_session_payload(active),
+        study_next=None,
+        study_sequential=True,
+        study_sequence=chain,
+    )
+    view = sessions_view(snapshot_like, clock.local_now())
+    # The second sitting's own time is in the past by clock, but the queue has
+    # not reached it: it is still ahead, not finished.
+    assert [row.session_id for row in view.today] == [item.id for item in sessions]
+    assert view.past == ()
+    shifted = view.today[1]
+    assert shifted.shifted is True
+    assert shifted.time_label == "17:30"  # the first sitting ends at 17:30
+    assert shifted.scheduled_label == "17:20"
+    assert tr("study.shifted_badge")  # the badge has words in both catalogs
+
+
+# ------------------------------------------------------------------ schema
+def test_the_schema_keeps_a_recorded_start_across_an_upgrade(tmp_path):
+    """A profile written before this build gains the column, keeps its rows."""
+    path = tmp_path / "upgrade.db"
+    first = Database(path).connect()
+    first.add_study_session(session())
+    key = session_key(first.list_study_sessions()[0])
+    first.set_study_state(key, StudyPauseState(paused_seconds=30))
+    # Put the file back the way v9 left it.
+    first.conn.execute("ALTER TABLE study_pauses DROP COLUMN started_at")
+    first.conn.execute("DELETE FROM schema_version")
+    first.conn.execute("INSERT INTO schema_version(version, applied_at) VALUES(9, 'then')")
+    first.conn.commit()
+    first.close()
+
+    reopened = Database(path).connect()
+    try:
+        columns = {row["name"] for row in reopened.conn.execute(
+            "PRAGMA table_info(study_pauses)")}
+        assert "started_at" in columns
+        state = reopened.get_study_state(key)
+        assert state.paused_seconds == 30  # the old row survived
+        assert state.started_at is None    # and it never claimed to have begun
+        assert reopened.get_setting("study_sessions_in_sequence", None) is False
+    finally:
+        reopened.close()
