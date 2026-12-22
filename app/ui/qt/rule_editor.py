@@ -37,7 +37,11 @@ from app.core.scheduling.schedule_import import (
     parse_schedule_document,
 )
 from app.core.types import Action, Mode, RuleType
+import logging
+
 from app.i18n import tr
+
+log = logging.getLogger(__name__)
 from app.ui.qt.sizing import available_rect, fit_window_to_screen
 from app.ui.qt.widgets import (ComboBox, SegmentedControl,
                                match_input_height, plain_field)
@@ -82,6 +86,13 @@ class RuleDialog(QDialog):
     def __init__(self, rule: Rule | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.existing = rule
+        #: The caller's store, called with the finished rule. The dialog only
+        #: confirms after this returns: a message that says "created" before
+        #: anything is written is how he made a rule and found nothing.
+        self.store = None
+        #: What was actually stored, so the caller does not rebuild (and
+        #: re-validate) the rule outside this dialog's error handling.
+        self.stored_rule: Rule | None = None
         self.setWindowTitle(tr("re.title_edit") if rule else tr("re.title_new"))
         # Short screens (e.g. 1366x768 at 125% scaling leave ~610 logical
         # pixels): the form scrolls instead of pushing Save off-screen, and
@@ -707,8 +718,20 @@ class RuleDialog(QDialog):
             self.error.setText(str(exc))
             self.error.setVisible(True)
             return
-        # A rule that passes validation is stored by the caller; show a summary
-        # so the user sees exactly what was accepted.
+        # Store first, confirm second. A store that fails leaves the dialog
+        # open with the reason on the same line the validation uses, so the
+        # rule he just typed is still there to fix instead of vanishing.
+        if self.store is not None:
+            try:
+                stored = self.store(rule)
+            except Exception as exc:  # noqa: BLE001 - any store failure is his to see
+                log.warning("Storing a rule failed.", exc_info=True)
+                self.error.setText(tr("re.store_failed", error=str(exc)))
+                self.error.setVisible(True)
+                return
+            self.stored_rule = stored if isinstance(stored, Rule) else rule
+        else:
+            self.stored_rule = rule
         self.error.setVisible(False)
         from app.ui.viewmodel import action_label
 

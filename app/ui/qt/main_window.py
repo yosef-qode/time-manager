@@ -1328,8 +1328,10 @@ class MainWindow(QMainWindow):
     # -------------------------------------------------------------- rule edits
     def _new_rule(self) -> None:
         dialog = RuleDialog(None, parent=self)
+        # The dialog stores, then confirms. It used to confirm first and let
+        # this line raise into a Qt slot: "created" on screen, nothing stored.
+        dialog.store = self.service.save_rule
         if dialog.exec():
-            self.service.save_rule(dialog.rule())
             self.refresh()
             self.refresh_timeline()
 
@@ -1338,8 +1340,8 @@ class MainWindow(QMainWindow):
         if rule is None:
             return
         dialog = RuleDialog(rule, parent=self)
+        dialog.store = self.service.save_rule
         if dialog.exec():
-            self.service.save_rule(dialog.rule())
             self.refresh()
 
     def _import_schedule(self) -> None:
