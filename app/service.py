@@ -274,12 +274,21 @@ class Snapshot:
 
 
 class AgentAlreadyRunning(RuntimeError):
-    def __init__(self, pid: int | None) -> None:
-        super().__init__(
-            f"Another Time Manager instance is already running (pid {pid})."
-            if pid else "Another Time Manager instance is already running."
-        )
+    def __init__(self, pid: int | None, version: str = "") -> None:
+        # The version matters: after an update the copy that answers is the one
+        # he is looking at, and if it is older than this build that is exactly
+        # what he needs told rather than a bare pid.
+        if pid and version:
+            text = (f"Time Manager {version} is still running (pid {pid}), and this "
+                    f"copy is newer. Quit it from the tray, then start this one.")
+        elif pid:
+            text = (f"Another Time Manager instance is already running (pid {pid}). "
+                    f"Quit it from the tray, then start this one.")
+        else:
+            text = "Another Time Manager instance is already running."
+        super().__init__(text)
         self.pid = pid
+        self.version = version
 
 
 def _edit_problem_key(message: str) -> str:
@@ -406,7 +415,8 @@ class AgentService:
         if self._ready:
             return True
         if self._guard and not self._lock.acquire():
-            raise AgentAlreadyRunning(self._lock.held_by_other())
+            raise AgentAlreadyRunning(self._lock.held_by_other(),
+                                      self._lock.holder_version())
 
         try:
             self.settings.validate()

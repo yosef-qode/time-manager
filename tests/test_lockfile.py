@@ -67,3 +67,39 @@ def test_pid_alive_handles_nonsense():
     assert pid_alive(0) is False
     assert pid_alive(-5) is False
     assert pid_alive(os.getpid()) is True
+
+
+# ------------------------------------------------------- the version in the lock
+def test_the_lock_records_the_version_that_holds_it(tmp_path):
+    """So the next copy can say which version is in the way, not just a pid."""
+    from app import __version__
+    from app.config.lockfile import InstanceLock
+
+    lock = InstanceLock(tmp_path / "tm.lock")
+    assert lock.acquire() is True
+    try:
+        raw = (tmp_path / "tm.lock").read_text(encoding="utf-8")
+        assert raw.split(":")[2] == __version__
+    finally:
+        lock.release()
+
+
+def test_a_lock_from_an_older_build_reads_as_no_version(tmp_path):
+    """The two-field lock is what every build before 1.8.4 wrote."""
+    from app.config.lockfile import InstanceLock
+
+    path = tmp_path / "tm.lock"
+    path.write_text("4242:1700000000", encoding="utf-8")
+    lock = InstanceLock(path)
+    assert lock.holder_version() == ""
+    assert lock.read_owner()[0] == 4242
+
+
+def test_the_refusal_names_the_version_that_is_running():
+    from app.service import AgentAlreadyRunning
+
+    exc = AgentAlreadyRunning(4242, "1.8.2")
+    assert "1.8.2" in str(exc) and "4242" in str(exc)
+    assert exc.version == "1.8.2"
+    # No version recorded (an older lock): the message still says what to do.
+    assert "Quit it from the tray" in str(AgentAlreadyRunning(4242))

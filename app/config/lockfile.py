@@ -40,6 +40,16 @@ def pid_alive(pid: int) -> bool:
         return True  # be conservative: do not steal an unknown lock
 
 
+def _our_version() -> str:
+    """This build's version, written into the lock so the next copy can say it."""
+    try:
+        from app import __version__
+
+        return str(__version__)
+    except Exception:  # noqa: BLE001 - a lock write must never fail on this
+        return ""
+
+
 @dataclass
 class InstanceLock:
     path: Path
@@ -52,6 +62,7 @@ class InstanceLock:
             pid = int(raw.split(":", 1)[0])
         except (OSError, ValueError):
             return None
+        self._raw = raw
         try:
             mtime = self.path.stat().st_mtime
         except OSError:
@@ -68,10 +79,21 @@ class InstanceLock:
             return None
         return pid if pid_alive(pid) else None
 
+    def holder_version(self) -> str:
+        """The version the lock holder wrote, or "" for a lock from an older build.
+
+        Written since 1.8.4 as `pid:time:version`. A two-field lock means the
+        copy that holds it predates that, which is itself the answer he needs:
+        the running app is older than this one.
+        """
+        raw = getattr(self, "_raw", "") or ""
+        parts = raw.split(":")
+        return parts[2] if len(parts) > 2 else ""
+
     def acquire(self) -> bool:
         """Take the lock. True = we own the profile."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        payload = f"{os.getpid()}:{int(time.time())}"
+        payload = f"{os.getpid()}:{int(time.time())}:{_our_version()}"
         try:
             fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
