@@ -18,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 from app.core.rules.models import Rule
+from app.config.settings import DEFAULT_FONT_KEY
 from app.core.study.idle_prompt import IDLE_PROMPT_SECONDS
 from app.core.study.models import StudyPauseState, StudySchedule, StudySession
 from app.core.timeutils import local_day_str, monotonic, utcnow_iso
@@ -340,6 +341,7 @@ class Database:
         if current < 15:
             self._migrate_study_exclusions()
         self._migrate_away_pause_default()
+        self._migrate_default_font()
         if current < SCHEMA_VERSION:
             self._conn.execute(
                 "INSERT OR REPLACE INTO schema_version(version, applied_at) VALUES(?, ?)",
@@ -373,6 +375,31 @@ class Database:
             self.set_setting(marker, "1")
         except Exception:  # noqa: BLE001 - a settings migration must not block startup
             log.debug("Could not migrate the away-pause default.", exc_info=True)
+
+    def _migrate_default_font(self) -> None:
+        """Make IBM Plex Sans Arabic the default face, once per profile.
+
+        Only when nothing is stored at all: an absent `ui_font` means nobody
+        ever opened that row, while a stored value - including the empty one
+        that means "the system font" - is a choice, and it is left alone. The
+        marker setting keeps it to one run, and the log line says what it did,
+        because a default that changes itself should be visible.
+
+        The face is bundled (assets/fonts/IBMPlexSansArabic-*.ttf) and applied
+        to the whole application, so this is a default value and not an asset.
+        """
+        assert self._conn is not None
+        marker = "ui_font_default_migrated"
+        try:
+            if self.get_setting(marker):
+                return
+            if self.get_setting("ui_font") is None:
+                self.set_setting("ui_font", DEFAULT_FONT_KEY)
+                log.info("Default typeface set to %s for a profile that never chose one.",
+                         DEFAULT_FONT_KEY)
+            self.set_setting(marker, "1")
+        except Exception:  # noqa: BLE001 - a settings migration must not block startup
+            log.debug("Could not set the default typeface.", exc_info=True)
 
     def _migrate_rules_weekly(self) -> None:
         """v3 -> v4: give `rules` its weekly limit and relax the limit CHECK.

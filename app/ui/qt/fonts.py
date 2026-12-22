@@ -16,6 +16,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from app.config.settings import DEFAULT_FONT_KEY
+
 #: Key, label as it is shown, and the files to register.
 FONTS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("", "", ()),  # the app's own default: no bundled face applied
@@ -28,6 +30,9 @@ FONTS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 )
 
 SETTING_KEY = "ui_font"
+
+#: The face a profile that never chose one gets (owned by config.settings).
+DEFAULT_FONT = DEFAULT_FONT_KEY
 
 
 def fonts_dir() -> Path:

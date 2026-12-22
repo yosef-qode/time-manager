@@ -9,6 +9,11 @@ hex). It is NEVER logged.
 
 from __future__ import annotations
 
+#: The face a profile that never chose one gets. Bundled in
+#: assets/fonts; `app.ui.qt.fonts` owns applying it and this module owns
+#: the name, so the database layer can set the default without importing Qt.
+DEFAULT_FONT_KEY = "ibm_plex_sans_arabic"
+
 import json
 import logging
 import os

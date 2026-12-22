@@ -206,3 +206,53 @@ def test_the_old_seeded_away_default_moves_to_ten_minutes(tmp_path):
         assert db.get_setting("study_away_pause_seconds") == 45
     finally:
         db.close()
+
+
+def test_a_profile_that_never_chose_a_face_gets_plex(tmp_path):
+    """Absent means nobody opened the row; a stored value, even the empty one
+    that means "the system font", is a choice and stays."""
+    from app.config.settings import DEFAULT_FONT_KEY
+    from app.database.db import Database
+
+    fresh = Database(tmp_path / "fresh.db").connect()
+    try:
+        assert fresh.get_setting("ui_font") == DEFAULT_FONT_KEY
+        assert fresh.get_setting("ui_font_default_migrated") == "1"
+    finally:
+        fresh.close()
+
+    for chosen in ("", "tajawal"):
+        path = tmp_path / f"chosen{chosen or 'system'}.db"
+        db = Database(path).connect()
+        db.set_setting("ui_font", chosen)
+        db.conn.execute("DELETE FROM settings WHERE key='ui_font_default_migrated'")
+        db.conn.commit()
+        db.close()
+        db = Database(path).connect()
+        try:
+            assert db.get_setting("ui_font") == chosen
+        finally:
+            db.close()
+
+
+def test_the_chosen_face_reaches_the_popup_and_the_prompt(qapp):
+    """The tray panel and the "still studying?" question are the two surfaces he
+    sees while studying; a default that misses them is half a fix."""
+    from app.ui.qt import fonts
+    from app.ui.qt.still_studying import StillStudyingPrompt
+    from app.ui.qt.tray_popup import TrayPopup
+
+    family = fonts.apply(qapp, "ibm_plex_sans_arabic")
+    assert family, "the bundled Plex face did not register"
+    try:
+        popup = TrayPopup()
+        prompt = StillStudyingPrompt()
+        try:
+            assert popup.font().family() == family
+            assert prompt.font().family() == family
+            assert qapp.font().family() == family
+        finally:
+            popup.close()
+            prompt.close()
+    finally:
+        fonts.apply(qapp, "")
