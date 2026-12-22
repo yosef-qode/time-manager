@@ -101,6 +101,9 @@ class AppSettings:
     theme: str = DEFAULT_THEME  # airy|navy|fluent
     language: str = "en"
     launch_at_startup: bool = False
+    #: The portable build adds itself to the Start menu on first run.
+    #: Per-user only, and turning it off removes the shortcut.
+    start_menu_shortcut: bool = True
     start_minimized: bool = False
     notifications_enabled: bool = True
     ipc_port: int = IPC_DEFAULT_PORT

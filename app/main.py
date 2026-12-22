@@ -441,6 +441,44 @@ def cmd_font_selftest() -> int:
     return 0
 
 
+def cmd_shortcut_selftest() -> int:
+    """Prove this build can write a real Start-menu .lnk on this machine.
+
+    The portable build adds a shortcut on first run, and that code is COM
+    through ctypes: it cannot be exercised on a build machine without a Windows
+    shell, so the frozen Windows build asks here instead. It writes into a
+    throwaway folder, so a passing gate never leaves an entry behind.
+    """
+    import os
+    import tempfile
+    from pathlib import Path
+
+    from app.windows import shortcuts
+
+    if os.name != "nt":
+        print("shortcut selftest skipped: Start menu shortcuts are Windows-only")
+        return 0
+
+    with tempfile.TemporaryDirectory(prefix="tm-shortcut-") as tmp:
+        appdata = Path(tmp)
+        made = shortcuts.ensure(True, appdata=appdata)
+        link = shortcuts.shortcut_path(appdata=appdata)
+        if not made or not link.is_file():
+            print(f"shortcut selftest FAILED: no .lnk was written at {link}")
+            return 1
+        size = link.stat().st_size
+        # A real shell link is hundreds of bytes; a stub or an empty file is not.
+        if size < 128:
+            print(f"shortcut selftest FAILED: {link} is {size} bytes, not a shell link")
+            return 1
+        shortcuts.ensure(False, appdata=appdata)
+        if link.exists():
+            print("shortcut selftest FAILED: the shortcut was written but not removed")
+            return 1
+        print(f"shortcut selftest ok: wrote and removed a {size}-byte .lnk")
+    return 0
+
+
 def cmd_reader_selftest() -> int:
     """Prove the study reader works in *this* build.
 
@@ -616,6 +654,8 @@ def main(argv: list[str] | None = None) -> int:
                        help="invalidate the old token and print a new one")
     group.add_argument("--ipc-selftest", action="store_true",
                        help="end-to-end browser-link test over a real WebSocket")
+    group.add_argument("--shortcut-selftest", action="store_true",
+                       help="check that this build can write a Start menu shortcut")
     group.add_argument("--reader-selftest", action="store_true",
                        help="check that this build can open the study reader")
     group.add_argument("--font-selftest", action="store_true",
@@ -660,6 +700,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_regen_token()
         if args.ipc_selftest:
             return cmd_ipc_selftest()
+        if args.shortcut_selftest:
+            return cmd_shortcut_selftest()
         if args.reader_selftest:
             return cmd_reader_selftest()
         if args.icon_selftest:

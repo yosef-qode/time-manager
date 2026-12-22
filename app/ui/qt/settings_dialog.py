@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -25,10 +27,12 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 
-from app.config.settings import save_settings
+from app.config.settings import load_settings, save_settings
 from app.core.study.pomodoro import PRESETS
 from app.i18n import current_language, tr
 from app.service import AgentService
+
+log = logging.getLogger(__name__)
 from app.ui.qt.appearance import appearance_manager, apply_theme_for, theme_choices
 from app.ui.qt.language import (apply_language_for, language_choices,
                                 language_manager)
@@ -245,6 +249,14 @@ class SettingsDialog(QDialog):
         self.startup = QCheckBox()
         self.startup.setChecked(bool(service.settings.launch_at_startup))
         general_form.addRow("", self.startup)
+
+        # The portable build's Start-menu entry. On by default, per-user only,
+        # and switching it off removes the shortcut rather than forgetting it.
+        self.start_menu = QCheckBox()
+        self.start_menu.setChecked(bool(
+            getattr(service.settings, "start_menu_shortcut", True)))
+        self.start_menu.toggled.connect(self._save_start_menu)
+        general_form.addRow("", self.start_menu)
 
         self.font_combo = ComboBox()
         self._font_keys: list[str] = []
@@ -481,6 +493,8 @@ class SettingsDialog(QDialog):
 
         self.general_box.setTitle(tr("set.group_general"))
         self.startup.setText(tr("set.startup"))
+        self.start_menu.setText(tr("set.start_menu_shortcut"))
+        self.start_menu.setToolTip(tr("set.start_menu_shortcut_hint"))
         self.notifications.setText(tr("set.notifications"))
         self._font_label.setText(tr("set.font"))
         self.backup_button.setText(tr("set.backup_now"))
@@ -597,6 +611,21 @@ class SettingsDialog(QDialog):
         self.sound_path.setText(stored)
         self.sound_path.setPlaceholderText("")
 
+    def _save_start_menu(self, checked: bool) -> None:
+        """Apply the Start-menu choice now: on creates it, off removes it."""
+        try:
+            settings = load_settings()
+            settings.start_menu_shortcut = bool(checked)
+            save_settings(settings)
+        except Exception:  # noqa: BLE001 - a settings write must not break the row
+            log.debug("Could not store the Start menu choice.", exc_info=True)
+        try:
+            from app.windows import shortcuts
+
+            shortcuts.sync_with_setting(bool(checked))
+        except Exception:  # noqa: BLE001 - the row must not raise at the user
+            log.debug("Could not sync the Start menu shortcut.", exc_info=True)
+
     def _save_pause_after(self, minutes: int) -> None:
         """How long nobody at the machine pauses a session. 0 keeps it running."""
         self.service.set_study_away_pause_seconds(int(minutes) * 60)
@@ -673,6 +702,7 @@ class SettingsDialog(QDialog):
     def _save(self) -> None:
         settings = self.service.settings
         settings.launch_at_startup = self.startup.isChecked()
+        settings.start_menu_shortcut = self.start_menu.isChecked()
         settings.language = current_language()
         save_settings(settings)
 

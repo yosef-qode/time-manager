@@ -53,6 +53,14 @@ if ($LASTEXITCODE -ne 0) { throw "The frozen build cannot load the bundled typef
 # is exactly why the frozen Windows build checks it: two real executables must
 # give two different icons, and both must cache and read back. A skip here is a
 # failure, because on Windows there is nothing to skip.
+# The Start menu shortcut is written through IShellLink by ctypes, which cannot
+# be exercised from Linux, so the frozen build proves it here: it writes and
+# removes a real .lnk in a throwaway folder. A skip on Windows is a failure.
+$shortcutOutput = & $exe --shortcut-selftest 2>&1
+$shortcutOutput | Write-Host
+if ($LASTEXITCODE -ne 0 -or ($shortcutOutput -join "`n") -match "skipped") {
+    throw "The frozen build cannot write a Start menu shortcut (see above)."
+}
 $iconOutput = & $exe --icon-selftest 2>&1
 $iconOutput | Write-Host
 if ($LASTEXITCODE -ne 0 -or ($iconOutput -join "`n") -match "skipped") {

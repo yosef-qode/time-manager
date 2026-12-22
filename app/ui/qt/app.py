@@ -74,6 +74,23 @@ def wants_first_run_tour(service: AgentService) -> bool:
         return False
 
 
+def _add_to_start_menu(service) -> None:
+    """The portable build's Start-menu entry: per-user, quiet, Windows only.
+
+    Called once per launch, before any widget exists. `ensure` never raises and
+    never shows anything: a shortcut that cannot be written is logged and the
+    app starts normally, which is the whole point of doing it here rather than
+    in the window.
+    """
+    try:
+        from app.windows import shortcuts
+
+        shortcuts.sync_with_setting(
+            bool(getattr(service.settings, "start_menu_shortcut", True)))
+    except Exception:  # noqa: BLE001 - a shortcut must never cost a launch
+        log.debug("Could not sync the Start menu shortcut.", exc_info=True)
+
+
 def run_gui(db_path: str | None = None, *, notifier_out: list | None = None) -> int:
     """Start the agent + tray + dashboard. Returns the process exit code."""
     app = create_app()
@@ -96,6 +113,7 @@ def run_gui(db_path: str | None = None, *, notifier_out: list | None = None) -> 
         QMessageBox.critical(None, "Time Manager", f"Could not start:\n\n{exc}")
         return 1
 
+    _add_to_start_menu(service)
     window = MainWindow(service, tray=None,
                         autostart_tour=wants_first_run_tour(service))
     # The first open lands in the middle of the screen; a profile that already
