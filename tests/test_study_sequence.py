@@ -77,6 +77,15 @@ def present():
     )
 
 
+def away():
+    """Nobody is there: an empty reader and a rogue app in front."""
+    return SystemSnapshot(
+        processes=(ProcessInfo(pid=10, exe="discord.exe"),),
+        foreground_pid=10,
+        idle_seconds=900,
+    )
+
+
 @pytest.fixture()
 def db(tmp_path):
     d = Database(tmp_path / "t.db").connect()
@@ -214,6 +223,60 @@ def test_on_a_wait_at_continue_holds_the_whole_queue(db):
     resumed = runner.tick(present())
     assert resumed.active is not None and resumed.active.waiting is False
     clock.advance(resumed.active.remaining_seconds + 60)
+    after = runner.tick(present())
+    assert after.active is not None and after.active.session.start_time == "17:20"
+    assert after.active.remaining_seconds == 1800
+
+
+def test_on_a_paused_sitting_holds_the_queue_and_keeps_its_time(db):
+    """The case the other reading worried about: a pause must not lose time.
+
+    He walks away, the sitting pauses, its original window passes while he is
+    gone. In a queue it stays at the head: its remaining time is intact and
+    the next sitting has not started. Nothing supersedes it.
+    """
+    queue_on(db)
+    db.add_study_session(session())
+    db.add_study_session(session(start_time="17:20", duration_seconds=1800,
+                                 name="منطق · تسميع"))
+    db.set_setting("study_away_pause_seconds", 120)
+    clock = FakeClock(datetime(2026, 12, 21, 16, 0))
+    runner = StudySessionMachine(
+        db, clock,
+        policy=AllowlistPolicy(self_pid=999),
+        closer=ProcessCloser(FakeController(), graceful_timeout=6.0),
+        away_pause_seconds=120,
+    )
+    runner.tick(present())
+    clock.advance(600)
+    running = runner.tick(present())
+    assert running.active is not None and running.active.remaining_seconds == 3000
+
+    clock.advance(130)  # nobody at the machine past the two-minute threshold
+    paused = runner.tick(away())
+    assert paused.pause_started is True
+    assert paused.active is not None
+    held = paused.active.remaining_seconds
+
+    # Four hours gone: his own window, the next sitting's window and the whole
+    # evening have all passed on the clock.
+    clock.advance(4 * 3600)
+    still = runner.tick(away())
+    assert still.active is not None
+    assert still.active.session.start_time == "16:00"  # the queue did not move
+    assert still.active.remaining_seconds == held          # nothing was given away
+    assert still.phase is SessionPhase.PAUSED
+    assert "STUDY_SESSION_SUPERSEDED" not in [
+        row["kind"] for row in db.list_audit(limit=100)
+    ]
+
+    # He comes back: the sitting carries on from where it stopped, and the
+    # second one only starts once it is really over.
+    resumed = runner.tick(present())
+    assert resumed.resumed is True
+    assert resumed.active is not None and resumed.active.remaining_seconds == held
+
+    clock.advance(held + 60)
     after = runner.tick(present())
     assert after.active is not None and after.active.session.start_time == "17:20"
     assert after.active.remaining_seconds == 1800
