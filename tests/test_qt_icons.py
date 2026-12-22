@@ -138,14 +138,29 @@ def test_the_executable_icon_is_keyed_by_its_path_not_its_name():
     assert one != two
     # The same file written two ways is the same entry, or the cache would
     # grow a copy per spelling.
-    assert executable_icon_key("/usr/bin/ls") == executable_icon_key("/usr/bin/ls")
+    one_way = executable_icon_key(r"C:\\Tools\\app.exe")
+    other_way = executable_icon_key("c:/tools/APP.EXE")
+    assert one_way == other_way
 
 
 def test_a_target_resolves_to_its_path_or_to_nothing():
+    """A path that exists resolves; a bare name resolves through the running
+    table; anything else resolves to nothing and keeps the letter.
+
+    The file is the interpreter running this test, not a fixed POSIX path: the
+    first version of this test hard-coded `/usr/bin/ls` and failed the Windows
+    gate for a reason that had nothing to do with the code under test.
+    """
+    import sys
+    from pathlib import Path
+
     from app.ui.qt.icons import resolve_executable
 
-    assert resolve_executable("/usr/bin/ls") == "/usr/bin/ls"
-    assert resolve_executable("ls", {"ls": "/usr/bin/ls"}) == "/usr/bin/ls"
+    real = str(Path(sys.executable).resolve())
+    assert Path(real).is_file()
+    assert resolve_executable(real) == real
+    name = Path(real).name.lower()
+    assert resolve_executable(name, {name: real}) == real
     assert resolve_executable("nothing-here.exe") == ""
     assert resolve_executable("") == ""
 
@@ -157,9 +172,15 @@ def test_an_executable_icon_caches_on_disk_and_reads_back(qapp, tmp_path):
     - extract, write to the profile, read back without touching the file again
     - is the same everywhere, and that is what this holds.
     """
+    import sys
+    from pathlib import Path
+
     from app.ui.qt.icons import IconCache, executable_icon_key
 
-    target = "/usr/bin/ls"
+    # A real executable on whichever platform is running: on Windows this is a
+    # genuine shell icon, on Linux a generic one. Both must extract, cache and
+    # read back, and the Windows gate is where the real icon is proven.
+    target = str(Path(sys.executable).resolve())
     key = executable_icon_key(target)
     cache = IconCache(tmp_path / "icons")
     first = cache.store_executable(key, target)
@@ -170,9 +191,34 @@ def test_an_executable_icon_caches_on_disk_and_reads_back(qapp, tmp_path):
     assert again is not None and again.width() == first.width()
 
 
-def test_the_icon_selftest_is_honest_about_its_platform():
-    """The gate script greps this output: ok on Windows, skipped elsewhere."""
+def test_the_icon_selftest_is_honest_about_its_platform(capsys):
+    """The gate script greps this output: ok on Windows, skipped elsewhere.
+
+    It must say one of the two and never nothing: a silent pass is how a build
+    that cannot read a real icon would ship.
+    """
+    import sys
+
     from app.cli.icon_selftest import run_icon_selftest
 
     code = run_icon_selftest()
+    printed = capsys.readouterr().out
     assert code == 0
+    if sys.platform.startswith("win"):
+        assert "icon selftest ok" in printed
+    else:
+        assert "skipped" in printed
+
+
+def test_the_icon_comparison_reads_pixels_on_every_platform(qapp):
+    """`_image_bytes` is the Windows-only comparison, so its signature is
+    checked here: it used to pass an int where the binding wants QImage.Format,
+    and nothing on Linux ever ran that line."""
+    from PySide6.QtGui import QPixmap
+
+    from app.cli.icon_selftest import _image_bytes
+
+    pixmap = QPixmap(4, 4)
+    pixmap.fill()
+    data = _image_bytes(pixmap)
+    assert len(data) == 4 * 4 * 4  # RGBA, four bytes per pixel

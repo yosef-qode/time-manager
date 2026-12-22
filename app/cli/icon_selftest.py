@@ -25,7 +25,15 @@ from pathlib import Path
 
 
 def _image_bytes(pixmap) -> bytes:
-    image = pixmap.toImage().convertToFormat(4)  # Format_RGBA8888
+    """The pixels as raw RGBA, for comparing two icons.
+
+    The format is named through the enum, not by number: `convertToFormat(4)`
+    raised a TypeError on Windows, where the binding wants a QImage.Format, and
+    because this line only runs on Windows the Linux suite never saw it.
+    """
+    from PySide6.QtGui import QImage
+
+    image = pixmap.toImage().convertToFormat(QImage.Format.Format_RGBA8888)
     return bytes(image.constBits())
 
 

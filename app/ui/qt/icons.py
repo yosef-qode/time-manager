@@ -290,7 +290,13 @@ def executable_icon_key(path: str, target: str = "") -> str:
     name, which at least keeps one entry per rule.
     """
     if path:
-        return f"exe:{path.replace(chr(92), '/').lower()}"
+        # One spelling per file: separators normalised, runs collapsed, case
+        # folded. Without the collapse, `C:\\Tools\\app.exe` and
+        # `c:/tools/app.exe` were two entries for one file.
+        normalised = path.replace(chr(92), "/").lower()
+        while "//" in normalised:
+            normalised = normalised.replace("//", "/")
+        return f"exe:{normalised}"
     return f"exe:{(target or '').lower()}"
 
 
