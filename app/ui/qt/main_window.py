@@ -729,16 +729,20 @@ class MainWindow(QMainWindow):
                 QMessageBox.Warning,
                 tr("study.import_failed", count=len(result.problems)) + "\n\n" + detail,
             )
-        elif result.skipped_existing:
-            self._study_message(
-                QMessageBox.Information,
-                tr("study.import_skipped", count=result.imported,
-                   skipped=result.skipped_existing),
-            )
         else:
-            self._study_message(
-                QMessageBox.Information, tr("study.import_ok", count=result.imported),
-            )
+            if result.skipped_excluded:
+                text = tr("study.import_excluded", count=result.imported,
+                          skipped=result.skipped_excluded)
+            elif result.skipped_existing:
+                text = tr("study.import_skipped", count=result.imported,
+                          skipped=result.skipped_existing)
+            else:
+                text = tr("study.import_ok", count=result.imported)
+            if result.warnings:
+                text += "\n\n" + tr("study.import_warnings") + "\n" + "\n".join(
+                    warning.describe() for warning in result.warnings[:8]
+                )
+            self._study_message(QMessageBox.Information, text)
         self.refresh_sessions()
 
     def _study_message(self, icon, text: str) -> None:

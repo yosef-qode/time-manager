@@ -13,6 +13,7 @@ import logging
 import shutil
 import sqlite3
 import threading
+from datetime import date as _date
 from datetime import datetime
 from pathlib import Path
 
@@ -23,7 +24,7 @@ from app.core.types import RuleState
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 _SCHEMA_SQL = (Path(__file__).with_name("schema.sql")).read_text(encoding="utf-8")
 
 # v4 (weekly limits): SQLite cannot relax a table CHECK in place, so an
@@ -123,6 +124,14 @@ CREATE TABLE IF NOT EXISTS study_pauses (
     seen_at        TEXT NULL,
     skipped_at     TEXT NULL,
     updated_at     TEXT NOT NULL
+);
+"""
+
+# v15 (excluded days): the days the plan is off. A date is its own key.
+_STUDY_EXCLUSIONS_V15 = """
+CREATE TABLE IF NOT EXISTS study_exclusions (
+    date       TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL
 );
 """
 
@@ -324,6 +333,8 @@ class Database:
             self._migrate_study_skip()
         if current < 14:
             self._migrate_study_schedule_book()
+        if current < 15:
+            self._migrate_study_exclusions()
         if current < SCHEMA_VERSION:
             self._conn.execute(
                 "INSERT OR REPLACE INTO schema_version(version, applied_at) VALUES(?, ?)",
@@ -479,6 +490,24 @@ class Database:
             return
         log.info("Migrating the study schedules table to schema v14 (the book).")
         self._conn.execute("ALTER TABLE study_schedules ADD COLUMN pdf_path TEXT NULL")
+        self._conn.commit()
+
+    def _migrate_study_exclusions(self) -> None:
+        """v14 -> v15: the days the plan is off.
+
+        A table rather than a column: a date is its own key, and a day he
+        excludes belongs to the plan, not to one schedule. Created only when
+        missing, so an existing profile gains an empty table and behaves
+        exactly as it did before.
+        """
+        assert self._conn is not None
+        row = self._conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='study_exclusions'"
+        ).fetchone()
+        if row is not None:
+            return
+        log.info("Migrating the database to schema v15 (excluded days).")
+        self._conn.executescript(_STUDY_EXCLUSIONS_V15)
         self._conn.commit()
 
     def _migrate_study_plan_fingerprint(self) -> None:
@@ -725,11 +754,11 @@ class Database:
                 """INSERT INTO study_schedules(subject,name,start_time,duration_seconds,
                    recurrence,weekdays_json,start_date,end_date,allowed_apps_json,
                    counted_apps_json,allowed_domains_json,counted_domains_json,
-                   website_policy,enabled,created_at,updated_at)
+                   website_policy,pdf_path,enabled,created_at,updated_at)
                    VALUES(:subject,:name,:start_time,:duration_seconds,:recurrence,
                    :weekdays_json,:start_date,:end_date,:allowed_apps_json,
                    :counted_apps_json,:allowed_domains_json,:counted_domains_json,
-                   :website_policy,:enabled,:now,:now)""",
+                   :website_policy,:pdf_path,:enabled,:now,:now)""",
                 {**values, "now": utcnow_iso()},
             )
             self.conn.commit()
@@ -749,8 +778,8 @@ class Database:
                    allowed_apps_json=:allowed_apps_json,counted_apps_json=:counted_apps_json,
                    allowed_domains_json=:allowed_domains_json,
                    counted_domains_json=:counted_domains_json,
-                   website_policy=:website_policy,enabled=:enabled,
-                   updated_at=:now WHERE id=:id""",
+                   website_policy=:website_policy,pdf_path=:pdf_path,
+                   enabled=:enabled,updated_at=:now WHERE id=:id""",
                 {**values, "now": utcnow_iso()},
             )
             self.conn.commit()
@@ -860,6 +889,8 @@ class Database:
         today: str,
         horizon_days: int = 56,
         pdf_path: str,
+        previous_paths: tuple[str, ...] = (),
+        excluded: frozenset[str] = frozenset(),
     ) -> tuple[int, list[str]]:
         """Materialise `schedule` into dated sittings for the next horizon.
 
@@ -889,8 +920,12 @@ class Database:
         existing = [StudySession.from_row(row) for row in existing_rows]
         by_day = {session.date: session for session in existing}
 
-        wanted = {session.date: session for session in sessions_for(
-            schedule, start_day=first, end_day=last, pdf_path=pdf_path)}
+        wanted = {
+            session.date: session for session in sessions_for(
+                schedule, start_day=first, end_day=last, pdf_path=pdf_path)
+            if session.date not in excluded
+        }
+        keep = {str(path) for path in previous_paths if path}
 
         # 1. drop future generated sittings the rule no longer produces
         for session in existing:
@@ -913,7 +948,8 @@ class Database:
                 current.counted_domains = candidate.counted_domains
                 current.website_policy = candidate.website_policy
                 current.enabled = candidate.enabled
-                current.pdf_path = candidate.pdf_path
+                if not current.pdf_path or current.pdf_path in keep:
+                    current.pdf_path = candidate.pdf_path
                 try:
                     self.update_study_session(current)
                 except StudySessionDuplicate:
@@ -932,6 +968,30 @@ class Database:
             except StudySessionDuplicate:
                 continue
         return created, notes
+
+    def study_excluded_dates(self) -> frozenset[str]:
+        """The days the plan is off, as YYYY-MM-DD strings."""
+        with self._lock:
+            rows = self.conn.execute("SELECT date FROM study_exclusions").fetchall()
+        return frozenset(str(row["date"]) for row in rows)
+
+    def set_study_excluded_dates(self, dates) -> int:
+        """Replace the excluded days with `dates`; returns how many there are."""
+        cleaned = sorted({str(item).strip() for item in dates or () if str(item).strip()})
+        for item in cleaned:
+            try:
+                _date.fromisoformat(item)
+            except ValueError as exc:
+                raise ValueError("An excluded day must be YYYY-MM-DD.") from exc
+        with self._lock:
+            self.conn.execute("DELETE FROM study_exclusions")
+            for item in cleaned:
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO study_exclusions(date, created_at) VALUES(?,?)",
+                    (item, utcnow_iso()),
+                )
+            self.conn.commit()
+        return len(cleaned)
 
     def get_study_file(self, subject: str) -> str | None:
         """The file he pointed this subject at, or None if he never has."""
