@@ -23,7 +23,7 @@ from app.core.types import RuleState
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 _SCHEMA_SQL = (Path(__file__).with_name("schema.sql")).read_text(encoding="utf-8")
 
 # v4 (weekly limits): SQLite cannot relax a table CHECK in place, so an
@@ -322,6 +322,8 @@ class Database:
             self._migrate_study_heartbeat()
         if current < 13:
             self._migrate_study_skip()
+        if current < 14:
+            self._migrate_study_schedule_book()
         if current < SCHEMA_VERSION:
             self._conn.execute(
                 "INSERT OR REPLACE INTO schema_version(version, applied_at) VALUES(?, ?)",
@@ -459,6 +461,24 @@ class Database:
             return
         log.info("Migrating the study pauses table to schema v13 (skip).")
         self._conn.execute("ALTER TABLE study_pauses ADD COLUMN skipped_at TEXT NULL")
+        self._conn.commit()
+
+    def _migrate_study_schedule_book(self) -> None:
+        """v13 -> v14: a recurring schedule can carry the book it is for.
+
+        Additive and idempotent: one nullable column on a small table. NULL
+        means "no book chosen yet", which is what every schedule in every
+        existing profile is, so a build that never reads the column behaves
+        exactly as it did before and the scheduler can start reading it the
+        moment a book is picked.
+        """
+        assert self._conn is not None
+        columns = {row["name"] for row in self._conn.execute(
+            "PRAGMA table_info(study_schedules)")}
+        if "pdf_path" in columns:
+            return
+        log.info("Migrating the study schedules table to schema v14 (the book).")
+        self._conn.execute("ALTER TABLE study_schedules ADD COLUMN pdf_path TEXT NULL")
         self._conn.commit()
 
     def _migrate_study_plan_fingerprint(self) -> None:
