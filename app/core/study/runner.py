@@ -240,15 +240,16 @@ class SequenceSlot:
     """One sitting as the day's queue places it.
 
     `starts` is when it actually begins: its own clock time, or later when the
-    sitting before it overran. `begun` says it has started at all, so a sitting
-    the queue has not reached is waiting, not missed; `done` says its time is
-    spent.
+    sitting before it overran. `begun` says it has actually started, so a
+    sitting the queue has reached but not begun is waiting, not missed; `done`
+    says its time is spent; `reached` says its turn has come.
     """
 
     session: StudySession
     starts: datetime
     ends: datetime
     begun: bool
+    reached: bool
     done: bool
 
 
@@ -298,20 +299,24 @@ def day_chain(sessions: list[StudySession], now: datetime,
         scheduled = _start_moment(session)
         earliest = max(scheduled, cursor) if cursor is not None else scheduled
         recorded = _moment(state.started_at)
-        if recorded is not None:
+        begun = recorded is not None
+        reached = earliest <= now
+        if begun:
             starts = recorded
-        elif earliest <= now:
+        elif reached:
             starts = now
         else:
             starts = earliest
-        begun = recorded is not None or earliest <= now
         given_back = _frozen(state, now)[3] if begun else 0
         ends = starts + timedelta(seconds=session.duration_seconds + given_back)
         done = begun and ends <= now
         slots.append(SequenceSlot(session=session, starts=starts, ends=ends,
-                                  begun=begun, done=done))
-        if begun:
-            cursor = ends
+                                  begun=begun, reached=reached, done=done))
+        # The chain rolls forward for every sitting, begun or not: a sitting the
+        # queue has not reached is still placed after the one before it, so the
+        # estimates for the rest of the day move with the queue instead of
+        # freezing at their own clock times.
+        cursor = ends
     return slots
 
 
@@ -358,10 +363,14 @@ def next_session(
 
 def sequence_next(sessions: list[StudySession], now: datetime,
                   states: dict[str, StudyPauseState] | None = None) -> ActiveSession | None:
-    """The next sitting the queue will reach today, or None."""
+    """The next sitting the queue will reach today, or None.
+
+    A sitting the queue has already reached but not begun is the next one, not
+    the one after it: its turn has come.
+    """
     states = states or {}
     for slot in day_chain(sessions, now, states):
-        if slot.done or slot.starts <= now:
+        if slot.done or slot.begun:
             continue
         return ActiveSession(
             session=slot.session,
@@ -533,6 +542,7 @@ class StudySessionMachine:
         now = self._clock.local_now().astimezone()
         sequential = self.sequential()
         if sequential:
+            self._absorb_gap(now)
             self._stamp_sequence_start(now)
         active = active_session(self.sessions(), now, self.states(), sequential=sequential)
         previous_phase = self._phase
@@ -722,6 +732,54 @@ class StudySessionMachine:
         )
 
     # --------------------------------------------------------------- helpers
+    #: A gap between ticks longer than this is not a busy machine: the agent was
+    #: not running, or the machine slept. That time is not study time.
+    GAP_SECONDS = 30
+
+    def _absorb_gap(self, now: datetime) -> None:
+        """Give back the time the agent spent not running, or asleep.
+
+        A sitting's clock is wall clock, so nothing stops it while the process
+        is gone or the machine is asleep. The heartbeat written on every flush
+        says when the sitting was last watched; a longer gap than a tick is
+        time nobody spent studying, so it is added to the sitting's given-back
+        time and the sitting resumes where it stopped instead of coming back
+        finished.
+        """
+        states = self.states()
+        for slot in day_chain(self.sessions(), now, states):
+            key = session_key(slot.session)
+            state = states.get(key)
+            if state is None or not state.started_at:
+                continue
+            if state.paused_since or state.break_ends_at:
+                # A pause or a wait is already giving this time back live.
+                return
+            seen = _moment(state.seen_at)
+            if seen is None:
+                continue
+            gap = int((now - seen).total_seconds())
+            if gap <= self.GAP_SECONDS:
+                continue
+            self._db.set_study_state(key, replace(
+                state,
+                paused_seconds=int(state.paused_seconds) + gap,
+                seen_at=now.replace(microsecond=0).isoformat(),
+            ))
+            self._audit("STUDY_SESSION_GAP_GIVEN_BACK", "info",
+                        f"{key}: {gap}s with the agent not running")
+            return
+
+    def _touch(self, key: str) -> None:
+        """A heartbeat: this sitting was being watched just now."""
+        if not self.sequential():
+            return
+        state = self._db.get_study_state(key)
+        if not state.started_at:
+            return
+        now = self._clock.local_now().astimezone().replace(microsecond=0)
+        self._db.set_study_state(key, replace(state, seen_at=now.isoformat()))
+
     def _stamp_sequence_start(self, now: datetime) -> None:
         """Record the moment the queue's next sitting actually began.
 
@@ -736,11 +794,12 @@ class StudySessionMachine:
             state = states.get(key)
             if state is not None and state.started_at:
                 continue
-            if not slot.begun:
+            if not slot.reached:
                 return
             self._db.set_study_state(
                 key, replace(state or StudyPauseState(),
-                             started_at=slot.starts.replace(microsecond=0).isoformat()),
+                             started_at=slot.starts.replace(microsecond=0).isoformat(),
+                             seen_at=now.replace(microsecond=0).isoformat()),
             )
             self._audit("STUDY_SESSION_SEQUENCE_START", "info",
                         f"{key}: began at {slot.starts.strftime('%H:%M')} in the queue")
@@ -784,6 +843,7 @@ class StudySessionMachine:
                 "away_seconds": self._totals.away_seconds,
             })
             self._last_flush_mono = self._clock.mono()
+            self._touch(self._key)
         except Exception:  # noqa: BLE001 - accounting must not stop enforcement
             log.warning("Could not store the study activity totals.", exc_info=True)
 

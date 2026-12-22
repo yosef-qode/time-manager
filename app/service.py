@@ -1536,6 +1536,7 @@ class AgentService:
                         str(slot.session.id): {
                             "starts_at": slot.starts.strftime("%H:%M"),
                             "ends_at": slot.ends.strftime("%H:%M"),
+                            "begun": slot.begun,
                             "done": slot.done,
                         }
                         for slot in day_chain(enabled, now_local, pauses)

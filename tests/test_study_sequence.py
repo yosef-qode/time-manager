@@ -111,6 +111,19 @@ def queue_on(db):
     db.set_setting("study_sessions_in_sequence", True)
 
 
+def run_for(runner, clock, seconds, snapshot=None, step=15):
+    """Let the agent run for `seconds`, ticking the way it does in real life.
+
+    Ticking in one jump would mean the app was not running for that stretch,
+    which is a different thing (and gives the time back), so a test that wants
+    time to pass with the agent awake steps through it.
+    """
+    snapshot = snapshot or present()
+    for _ in range(int(seconds) // step):
+        clock.advance(step)
+        runner.tick(snapshot)
+
+
 # ------------------------------------------------------- the option is off
 def test_the_option_is_off_by_default(db):
     assert db.get_setting("study_sessions_in_sequence", None) is False
@@ -138,7 +151,7 @@ def test_on_a_late_start_keeps_its_whole_length(db):
     assert first.active is not None
     assert first.active.remaining_seconds == 3600
 
-    clock.advance(600)
+    run_for(runner, clock, 600)
     later = runner.tick(present())
     assert later.active is not None and later.active.remaining_seconds == 3000
     # The start is stored, not re-derived from the clock on every tick.
@@ -161,13 +174,13 @@ def test_on_the_next_sitting_waits_for_the_one_before_it(db):
 
     # 17:20 arrives, the second sitting's own clock time, and it does not start:
     # the first one has not finished.
-    clock.advance(20 * 60)
+    run_for(runner, clock, 20 * 60)
     still_first = runner.tick(present())
     assert still_first.active is not None
     assert still_first.active.session.start_time == "16:00"
 
     # 18:00, the first one's real end: the second begins, with its full length.
-    clock.advance(40 * 60)
+    run_for(runner, clock, 40 * 60)
     second = runner.tick(present())
     assert second.active is not None
     assert second.active.session.start_time == "17:20"
@@ -175,12 +188,47 @@ def test_on_the_next_sitting_waits_for_the_one_before_it(db):
     assert second.phase is SessionPhase.ACTIVE
 
 
+def test_on_time_with_the_agent_closed_is_given_back(db):
+    """Two hours with the app not running is not two hours of studying."""
+    queue_on(db)
+    db.add_study_session(session())
+    clock = FakeClock(datetime(2026, 12, 21, 16, 0))
+    machine(db, clock).tick(present())
+
+    # The app is closed (or the machine sleeps) for two hours: no ticks at all.
+    clock.advance(2 * 3600)
+    back = machine(db, clock).tick(present())
+    assert back.active is not None
+    assert back.active.remaining_seconds == 3600   # the whole sitting is left
+    assert back.active.session.start_time == "16:00"
+    assert "STUDY_SESSION_GAP_GIVEN_BACK" in [
+        row["kind"] for row in db.list_audit(limit=50)
+    ]
+
+
+def test_on_a_later_gap_is_given_back_too(db):
+    """The same, with ten minutes already spent before the app was closed."""
+    queue_on(db)
+    db.add_study_session(session())
+    clock = FakeClock(datetime(2026, 12, 21, 16, 0))
+    runner = machine(db, clock)
+    runner.tick(present())
+    run_for(runner, clock, 600)
+    assert runner.tick(present()).active.remaining_seconds == 3000
+
+    clock.advance(3 * 3600)
+    again = machine(db, clock).tick(present())
+    assert again.active is not None
+    assert again.active.remaining_seconds == 3000
+
+
 def test_on_a_restart_keeps_the_remaining_time(db):
     queue_on(db)
     db.add_study_session(session())
     clock = FakeClock(datetime(2026, 12, 21, 16, 30))
-    machine(db, clock).tick(present())
-    clock.advance(600)
+    first = machine(db, clock)
+    first.tick(present())
+    run_for(first, clock, 600)
 
     # The agent restarts: a new machine, the same database and the same clock.
     restarted = machine(db, clock).tick(present())
@@ -222,10 +270,11 @@ def test_on_a_wait_at_continue_holds_the_whole_queue(db):
     runner.resume_break()
     resumed = runner.tick(present())
     assert resumed.active is not None and resumed.active.waiting is False
-    clock.advance(resumed.active.remaining_seconds + 60)
+    run_for(runner, clock, resumed.active.remaining_seconds + 60)
     after = runner.tick(present())
     assert after.active is not None and after.active.session.start_time == "17:20"
-    assert after.active.remaining_seconds == 1800
+    # Its whole 30 minutes, minus at most the one tick that has already run.
+    assert 1780 <= after.active.remaining_seconds <= 1800
 
 
 def test_on_a_paused_sitting_holds_the_queue_and_keeps_its_time(db):
@@ -248,7 +297,7 @@ def test_on_a_paused_sitting_holds_the_queue_and_keeps_its_time(db):
         away_pause_seconds=120,
     )
     runner.tick(present())
-    clock.advance(600)
+    run_for(runner, clock, 600)
     running = runner.tick(present())
     assert running.active is not None and running.active.remaining_seconds == 3000
 
@@ -276,10 +325,39 @@ def test_on_a_paused_sitting_holds_the_queue_and_keeps_its_time(db):
     assert resumed.resumed is True
     assert resumed.active is not None and resumed.active.remaining_seconds == held
 
-    clock.advance(held + 60)
+    run_for(runner, clock, held + 60)
     after = runner.tick(present())
     assert after.active is not None and after.active.session.start_time == "17:20"
-    assert after.active.remaining_seconds == 1800
+    # Its whole 30 minutes, minus at most the one tick that has already run.
+    assert 1780 <= after.active.remaining_seconds <= 1800
+
+
+def test_on_the_whole_day_rolls_forward_after_the_first_late_sitting(db):
+    """Every sitting after the late one moves with it, not just the next one."""
+    queue_on(db)
+    for start, name in (("16:00", "أول"), ("17:00", "تاني"), ("18:00", "تالت")):
+        db.add_study_session(session(start_time=start, duration_seconds=3600,
+                                     name=f"منطق · {name}"))
+    clock = FakeClock(datetime(2026, 12, 21, 16, 40))
+    machine(db, clock).tick(present())  # the first one begins at 16:40
+
+    slots = day_chain(db.list_study_sessions(), clock.local_now().astimezone(),
+                      db.list_study_states())
+    assert [slot.starts.strftime("%H:%M") for slot in slots] == ["16:40", "17:40", "18:40"]
+    assert [slot.ends.strftime("%H:%M") for slot in slots] == ["17:40", "18:40", "19:40"]
+
+
+def test_on_next_names_the_sitting_whose_turn_has_come(db):
+    """A sitting the queue has reached is the next one, not the one after it."""
+    queue_on(db)
+    db.add_study_session(session())
+    db.add_study_session(session(start_time="17:20", duration_seconds=1800,
+                                 name="منطق · تسميع"))
+    now = datetime(2026, 12, 21, 16, 30).astimezone()  # reached, never begun
+    upcoming = next_session(db.list_study_sessions(), now, db.list_study_states(),
+                            sequential=True)
+    assert upcoming is not None
+    assert upcoming.session.start_time == "16:00"
 
 
 def test_on_nothing_is_reported_as_missed(db):
@@ -287,12 +365,18 @@ def test_on_nothing_is_reported_as_missed(db):
     db.add_study_session(session())
     db.add_study_session(session(start_time="17:20", duration_seconds=1800,
                                  name="منطق · تسميع"))
-    now = datetime(2026, 12, 21, 19, 0).astimezone()
-    slots = day_chain(db.list_study_sessions(), now, db.list_study_states())
+    clock = FakeClock(datetime(2026, 12, 21, 16, 0))
+    runner = machine(db, clock)
+    runner.tick(present())
+    run_for(runner, clock, 30 * 60)
+    slots = day_chain(db.list_study_sessions(), clock.local_now().astimezone(),
+                      db.list_study_states())
     assert [slot.begun for slot in slots] == [True, False]
     assert [slot.done for slot in slots] == [False, False]
-    # The queue has not reached the second one, so it starts after the first.
-    assert slots[1].starts == slots[0].ends
+    # The queue has not reached the second one, so it is not missed and it is
+    # not running: it starts after the first one, never before it.
+    assert slots[1].starts >= slots[0].ends
+    assert slots[1].reached is False
 
 
 def test_on_the_next_sitting_reports_when_it_will_really_run(db):

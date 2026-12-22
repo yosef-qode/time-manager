@@ -90,6 +90,7 @@ class SessionRowWidget(QFrame):
         self._edited = False
         self._not_started = False
         self._scheduled_label = ""
+        self._waiting_turn = False
 
     def set_row(self, row: viewmodel.SessionRow) -> None:
         self._session_id = row.session_id
@@ -108,8 +109,13 @@ class SessionRowWidget(QFrame):
         self.edited_chip.setVisible(self._edited)
         self.edited_chip.setToolTip(tr("study.edited_hint"))
         self._scheduled_label = row.scheduled_label
-        self.queue_chip.setVisible(bool(row.shifted))
-        self.queue_chip.setToolTip(tr("study.shifted_hint", time=row.scheduled_label))
+        self._waiting_turn = bool(row.waiting_turn)
+        self.queue_chip.setVisible(bool(row.shifted) or self._waiting_turn)
+        self.queue_chip.setText(
+            tr("study.waiting_turn") if self._waiting_turn else tr("study.shifted_badge"))
+        self.queue_chip.setToolTip(
+            tr("study.waiting_turn_hint") if self._waiting_turn
+            else tr("study.shifted_hint", time=row.scheduled_label))
         self.state_chip.setVisible(row.active or self._not_started)
         if row.active or self._not_started:
             self.state_chip.setText(self._chip_text())
@@ -128,8 +134,11 @@ class SessionRowWidget(QFrame):
         self.delete_button.setText(tr("study.delete"))
         self.edited_chip.setText(tr("study.edited_badge"))
         self.edited_chip.setToolTip(tr("study.edited_hint"))
-        self.queue_chip.setText(tr("study.shifted_badge"))
-        self.queue_chip.setToolTip(tr("study.shifted_hint", time=self._scheduled_label))
+        self.queue_chip.setText(
+            tr("study.waiting_turn") if self._waiting_turn else tr("study.shifted_badge"))
+        self.queue_chip.setToolTip(
+            tr("study.waiting_turn_hint") if self._waiting_turn
+            else tr("study.shifted_hint", time=self._scheduled_label))
         self.focus_label.setToolTip(tr("study.focus_note"))
         if self.state_chip.isVisible():
             self.state_chip.setText(self._chip_text())
