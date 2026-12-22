@@ -192,10 +192,12 @@ def test_an_executable_icon_caches_on_disk_and_reads_back(qapp, tmp_path):
 
 
 def test_the_icon_selftest_is_honest_about_its_platform(capsys):
-    """The gate script greps this output: ok on Windows, skipped elsewhere.
+    """The gate script greps this output: ok on native Windows, skipped elsewhere.
 
     It must say one of the two and never nothing: a silent pass is how a build
-    that cannot read a real icon would ship.
+    that cannot read a real icon would ship. Every assertion carries the
+    selftest's own words, because a bare `assert code == 0` is what hid which
+    of its exits it took on the 1.7.1 Windows gate.
     """
     import sys
 
@@ -203,11 +205,36 @@ def test_the_icon_selftest_is_honest_about_its_platform(capsys):
 
     code = run_icon_selftest()
     printed = capsys.readouterr().out
-    assert code == 0
-    if sys.platform.startswith("win"):
-        assert "icon selftest ok" in printed
+    assert code == 0, printed
+
+    from PySide6.QtGui import QGuiApplication
+
+    native = sys.platform.startswith("win") and QGuiApplication.platformName() == "windows"
+    if native:
+        assert "icon selftest ok" in printed, printed
     else:
-        assert "skipped" in printed
+        assert "skipped" in printed, printed
+
+
+def test_the_selftest_skips_windows_without_the_windows_platform(monkeypatch, capsys):
+    """Windows under offscreen is a skip, not a failure.
+
+    The offscreen platform has no file icon, so Qt's QFileIconProvider falls
+    back to one generic QStyle::SP_FileIcon for every file and the "two icons
+    differ" comparison would fail on a build that is fine. That is exactly what
+    failed the 1.7.1 Windows gate. The branch is driven here by pretending to
+    be Windows, so it runs on a machine with no Windows shell at all.
+    """
+    import sys
+
+    from app.cli import icon_selftest
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    code = icon_selftest.run_icon_selftest()
+    printed = capsys.readouterr().out
+    assert code == 0, printed
+    assert "skipped" in printed, printed
+    assert "platform" in printed, printed
 
 
 def test_the_icon_comparison_reads_pixels_on_every_platform(qapp):

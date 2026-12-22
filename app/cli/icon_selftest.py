@@ -12,8 +12,18 @@ the frozen Windows build runs this instead:
 * extracts a second, different executable and asserts the two icons differ,
   which is what catches a provider that silently hands back one generic mark.
 
-On a platform without Windows shell icons it prints that it skipped, and why,
-and exits 0: the machinery is checked, the real icon is explicitly not claimed.
+Only a native Windows platform can answer that question. The icon comes from
+the platform theme, and every other theme - the offscreen one included - leaves
+QFileIconProvider with nothing, so it falls back to one generic
+`QStyle::SP_FileIcon` for every file. This selftest used to force offscreen on
+Windows as well, which is why the 1.7.1 gate failed on a build that was fine:
+two different executables gave the same pixels.
+
+So on a platform that cannot show Windows shell icons - anything that is not
+Windows, or Windows under a non-native platform such as offscreen - it prints
+that it skipped, and why, and exits 0: the machinery is checked, the real icon
+is explicitly not claimed. The frozen Windows build runs it on the native
+platform, which is where the real check happens.
 """
 
 from __future__ import annotations
@@ -39,7 +49,12 @@ def _image_bytes(pixmap) -> bytes:
 
 def run_icon_selftest() -> int:
     """0 when the build can extract and cache a real executable icon."""
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    # Offscreen only where there is no display and no Windows shell to ask: on
+    # Windows the offscreen platform is exactly what makes the icons generic.
+    if not os.environ.get("DISPLAY") and os.name != "nt":
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+    from PySide6.QtGui import QGuiApplication
     from PySide6.QtWidgets import QApplication
 
     app = QApplication.instance() or QApplication([])
@@ -47,7 +62,8 @@ def run_icon_selftest() -> int:
     from app.ui.qt.icons import (IconCache, executable_icon_key,
                                  resolve_executable)
 
-    print(f"icon selftest: {sys.platform}")
+    platform = QGuiApplication.platformName()
+    print(f"icon selftest: {sys.platform}, platform {platform}")
 
     windows = sys.platform.startswith("win")
     if not windows:
@@ -57,6 +73,17 @@ def run_icon_selftest() -> int:
         # machine. The Windows build gate runs the real check.
         print("icon selftest skipped: no Windows shell icons on this platform, "
               "so a real executable icon cannot be verified here")
+        return 0
+    if platform != "windows":
+        # On Windows but not on the native platform (the test suite runs under
+        # offscreen): QFileIconProvider falls back to one generic
+        # QStyle::SP_FileIcon for every file, so the comparison below would fail
+        # on a build that is perfectly able to draw the real icon. Say so
+        # instead of failing: the frozen build, which runs on the native
+        # platform, is where a real icon is proven.
+        print(f"icon selftest skipped: the {platform} platform gives one generic "
+              "mark for every file, so a real executable icon cannot be "
+              "verified here")
         return 0
 
     candidates = [Path(sys.executable)]
