@@ -104,6 +104,25 @@ def run_gui(db_path: str | None = None, *, notifier_out: list | None = None) -> 
     notifier.set_enabled(_setting_or(service, "notifications_enabled",
                                      service.settings.notifications_enabled))
 
+    # A newer build can be started while an older copy is still alive in the
+    # tray, holding the profile and the browser link. Take it over here, before
+    # the lock is claimed: the update applies by itself, which is what he asked
+    # for, and a running sitting is never cut.
+    from app.core import handover
+
+    db_path = getattr(service, "db_path", None)
+    outcome, other_pid = (
+        handover.take_over(db_path, port=getattr(service.settings, "ipc_port", None))
+        if db_path is not None else (handover.FREE, None))
+    if outcome in (handover.SITTING, handover.REFUSED):
+        from app import __version__ as _version
+        from app.i18n import tr
+
+        text = (tr("handover.sitting", version=_version) if outcome == handover.SITTING
+                else tr("handover.refused"))
+        QMessageBox.information(None, tr("handover.title"), text)
+        return 3
+
     try:
         service.start_background()
     except AgentAlreadyRunning as exc:

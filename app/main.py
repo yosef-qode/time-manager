@@ -307,9 +307,15 @@ def _start_staged_build_if_newer() -> bool:
         while time.monotonic() < deadline and child.poll() is None:
             time.sleep(0.2)
         code = child.poll()
-        if code is None or code in (0, 3):
-            # Still running, or it started and bowed out cleanly (3 = another
-            # copy already up). Either way the newest build is the one alive,
+        if code == 3:
+            # It refused: a sitting is running in the copy he has open, or that
+            # copy would not close. That is not success - this build keeps
+            # running so he is not left with nothing, and the update waits.
+            log.warning("The staged build did not take over; staying on this one.")
+            return False
+        if code is None or code == 0:
+            # Still running, or it started and took over cleanly. Either way
+            # the newest build is the one alive,
             # so the older staged copies have no reason to stay: they cost
             # disk, and one of them is what the next hand-off could reach if
             # the new copy were ever left incomplete.
