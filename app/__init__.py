@@ -1,3 +1,3 @@
 """Time Manager desktop agent."""
 
-__version__ = "1.8.4"  # delete confirmations stop asking when he says so
+__version__ = "1.8.5"  # the antislop rulebook is in the repo, applied to UI, copy and comments

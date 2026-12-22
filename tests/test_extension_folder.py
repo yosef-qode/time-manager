@@ -77,3 +77,26 @@ def test_the_panel_is_quiet_when_the_loaded_copy_is_current():
     text = "\n".join(browser_lines(snapshot))
     assert "out of date" not in text
     assert __version__ in text
+
+
+def test_the_extension_js_version_matches_the_manifest_and_the_app():
+    """The extension states its version twice; both follow the app.
+
+    It was pinned at 0.2.0 through real changes, so neither the app nor the
+    user could tell an old copy from a new one.
+    """
+    import json
+    import re
+    from pathlib import Path
+
+    from app import __version__
+
+    root = Path(__file__).resolve().parents[1]
+    manifest = json.loads((root / "browser-extension" / "manifest.json")
+                          .read_text(encoding="utf-8"))["version"]
+    protocol = re.search(
+        r'EXTENSION_VERSION = "([^"]+)"',
+        (root / "browser-extension" / "shared" / "protocol.js").read_text(encoding="utf-8"),
+    ).group(1)
+    assert manifest == __version__
+    assert protocol == __version__

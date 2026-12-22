@@ -6,7 +6,7 @@
 // crashing (the agent may add messages in later versions).
 
 export const PROTOCOL_VERSION = "1.0.0";
-export const EXTENSION_VERSION = "0.2.0";
+export const EXTENSION_VERSION = "1.8.5";
 
 export const HEARTBEAT_INTERVAL_MS = 5000;
 export const RECONNECT_MIN_MS = 1000;
