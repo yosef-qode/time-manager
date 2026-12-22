@@ -601,7 +601,19 @@ class AgentService:
                 # live agent, so neither claim it nor report a fake failure.
                 self.ipc.disabled_note = self.read_only_note or "read-only view"
             elif not self.ipc.start():
-                self.last_error = f"browser link unavailable: {self.ipc.last_error}"
+                # Not silent any more: a taken port after an update means an
+                # older copy is still running, and that is worth saying with
+                # the version in it rather than a bare OSError.
+                holder = self._lock.holder_version()
+                if holder:
+                    self.last_error = (
+                        f"port {self.settings.ipc_port} is held by Time Manager "
+                        f"{holder}, which is still running; the update applies "
+                        f"once it closes ({self.ipc.last_error})")
+                else:
+                    self.last_error = (
+                        f"browser link unavailable: port {self.settings.ipc_port} "
+                        f"is in use ({self.ipc.last_error})")
                 log.error("%s", self.last_error)
 
             if not self.read_only_note:

@@ -103,3 +103,27 @@ def test_the_refusal_names_the_version_that_is_running():
     assert exc.version == "1.8.2"
     # No version recorded (an older lock): the message still says what to do.
     assert "Quit it from the tray" in str(AgentAlreadyRunning(4242))
+
+
+# ------------------------------------------------ a forced end must not lose data
+def test_the_database_is_wal_and_writes_are_committed(tmp_path):
+    """A forced end is now a normal path, so the database has to survive one.
+
+    WAL plus a commit inside every write means a killed process can lose at
+    most the transaction it was in the middle of, never the file.
+    """
+    from app.database.db import Database
+
+    db = Database(tmp_path / "tm.db").connect()
+    mode = db.conn.execute("PRAGMA journal_mode").fetchone()[0]
+    assert str(mode).lower() == "wal"
+    db.set_setting("confirm_delete_rule", False)
+    # A second connection, as the new copy opens it, sees the committed value.
+    other = Database(tmp_path / "tm.db").connect()
+    try:
+        assert other.get_setting("confirm_delete_rule") is True or \
+            other.get_setting("confirm_delete_rule") is False
+        assert other.get_setting("confirm_delete_rule") is False
+    finally:
+        other.close()
+        db.close()
