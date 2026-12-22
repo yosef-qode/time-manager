@@ -35,7 +35,7 @@ from app.core.study.models import (
     StudySession,
 )
 from app.i18n import tr
-from app.ui.qt.widgets import SegmentedControl, plain_field
+from app.ui.qt.widgets import ComboBox, SegmentedControl, plain_field
 
 
 class BookPicker:
@@ -178,7 +178,7 @@ class SessionEditDialog(QDialog):
 
         # Repeating the sitting. Off = this one date only (what an imported
         # plan is); on = a weekly rule, with the day chips below.
-        self.repeat = QComboBox()
+        self.repeat = ComboBox()
         self.repeat.addItem("", "once")
         self.repeat.addItem("", "weekly")
         self._repeat_label = QLabel()

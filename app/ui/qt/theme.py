@@ -68,6 +68,16 @@ class Tokens:
     bad: str
     info: str
     muted: str
+    # The chips are solid, as the mockup draws them: the role's own colour as
+    # the fill, white on top. A status colour that has to be readable as *text*
+    # on a dark page is too light to carry white text, so the fills are their
+    # own tokens, chosen so white clears 4.5:1 on every one of them.
+    chip_ok: str
+    chip_warn: str
+    chip_bad: str
+    chip_info: str
+    chip_muted: str
+    chip_text: str
     control_radius: int
     card_radius: int
     border_width: int
@@ -76,6 +86,10 @@ class Tokens:
         """Status colour for a viewmodel role (`ok`, `warn`, `bad`, ...)."""
         return getattr(self, name, self.text_dim)
 
+    def chip(self, name: str) -> str:
+        """The fill of a status chip for that role (white text goes on it)."""
+        return getattr(self, f"chip_{name}", self.chip_muted)
+
 
 #: The themes, in the order the picker offers them. Both light themes keep the
 #: same semantic hues as the dark one (green fine, amber warning, red limit,
@@ -83,69 +97,82 @@ class Tokens:
 #: on every background.
 THEMES: dict[str, Tokens] = {
     "airy": Tokens(
+        # The mockup's light theme: white cards on a near-white page, a hairline
+        # border instead of a shadow, one blue accent, and radii large enough
+        # that a card reads as a card. The accent is the owner's blue, nudged
+        # from #2F6BFF to #2A5FE8 so white text on it clears AA (5.4:1).
         name="airy",
         dark=False,
-        bg="#FFFFFF",
-        surface="#F6F7FB",
-        surface_alt="#ECEFF6",
-        line="#E2E5EE",
-        text="#161A22",
-        text_dim="#5B6478",
-        accent="#2A63F2",   # the owner's #2F6BFF, nudged to clear 4.5:1
-        accent_hover="#2457D8",
+        bg="#F4F6FB",
+        surface="#FFFFFF",
+        surface_alt="#EEF2FA",
+        line="#E1E7F3",
+        text="#0F172A",
+        text_dim="#5A6478",
+        accent="#2A5FE8",
+        accent_hover="#2557D6",
         accent_text="#FFFFFF",
         input_bg="#FFFFFF",
-        track="#E4E8F1",
-        scrollbar="#C9D0DE",
+        track="#E6ECF8",
+        scrollbar="#C7D0E0",
         banner_bg="#FFF7E6",
         banner_line="#F0D9A8",
         banner_text="#6B4B00",
-        danger="#B3261E",
-        danger_hover="#9C2019",
+        danger="#C62828",
+        danger_hover="#A81F1F",
         danger_text="#FFFFFF",
-        ok="#287A4C",
-        warn="#9B5C00",
-        bad="#C42828",
-        info="#3E50B3",
-        muted="#5B6478",
-        control_radius=12,
-        card_radius=12,
+        ok="#0E6B42",
+        warn="#7A4F00",
+        bad="#B02424",
+        info="#2F4FC4",
+        muted="#4E586B",
+        chip_ok="#15803D",
+        chip_warn="#B45309",
+        chip_bad="#B91C1C",
+        chip_info="#1D4ED8",
+        chip_muted="#526078",
+        chip_text="#FFFFFF",
+        control_radius=10,
+        card_radius=16,
         border_width=1,
     ),
     "navy": Tokens(
-        # The dark theme is Windows dark, not a themed dark: neutral greys from
-        # the Windows 11 dark scale for every surface, and the violet only where
-        # it means something (selection, focus, the active state, a primary
-        # button). It used to be indigo throughout - #0E1220 page, #171C2C
-        # cards, hue 224 at 30% saturation - which is what made the whole app
-        # read purple instead of dark.
+        # The mockup's dark theme: a navy page, cards a step lighter than it,
+        # one blue accent. It used to be the neutral Windows 11 grey scale with
+        # a violet accent; that was a different design, and it read as dry.
         name="navy",
         dark=True,
-        bg="#202020",          # Windows 11 dark window
-        surface="#272727",     # cards and panels
-        surface_alt="#2E2E2E", # chips, the security banner, the tour bubble
-        line="#3A3A3A",
-        text="#FFFFFF",
-        text_dim="#C5C5C5",
-        accent="#6F5CE8",      # violet, kept for selection/focus/active only
-        accent_hover="#5E4CD0",
+        bg="#0B1220",
+        surface="#141C2E",
+        surface_alt="#1B2436",
+        line="#253049",
+        text="#EAF0FF",
+        text_dim="#9AA7C2",
+        accent="#2A5FE8",
+        accent_hover="#2557D6",
         accent_text="#FFFFFF",
-        input_bg="#2B2B2B",
-        track="#3A3A3A",
-        scrollbar="#4D4D4D",
-        banner_bg="#332B12",
+        input_bg="#101828",
+        track="#22304A",
+        scrollbar="#2E3D5A",
+        banner_bg="#2A2110",
         banner_line="#5A4A1E",
         banner_text="#F5D98A",
-        danger="#D13438",      # Windows dark red
-        danger_hover="#B02B2F",
+        danger="#C93B40",
+        danger_hover="#B93A3F",
         danger_text="#FFFFFF",
-        ok="#6CCB5F",
-        warn="#E9B949",
-        bad="#FF8A94",
-        info="#7FC4E8",
-        muted="#A0A0A0",
-        control_radius=6,
-        card_radius=8,
+        ok="#4ADE80",
+        warn="#F5C453",
+        bad="#FF7A85",
+        info="#7FB2FF",
+        muted="#9AA8C6",
+        chip_ok="#15803D",
+        chip_warn="#B45309",
+        chip_bad="#B91C1C",
+        chip_info="#1D4ED8",
+        chip_muted="#526078",
+        chip_text="#FFFFFF",
+        control_radius=10,
+        card_radius=16,
         border_width=1,
     ),
     "fluent": Tokens(
@@ -174,8 +201,14 @@ THEMES: dict[str, Tokens] = {
         bad="#C42828",
         info="#3E50B3",
         muted="#5D5D5D",
-        control_radius=4,
-        card_radius=4,
+        chip_ok="#15803D",
+        chip_warn="#B45309",
+        chip_bad="#B91C1C",
+        chip_info="#1D4ED8",
+        chip_muted="#526078",
+        chip_text="#FFFFFF",
+        control_radius=10,
+        card_radius=16,
         border_width=1,
     ),
 }
@@ -228,9 +261,12 @@ def stylesheet(tokens: Tokens | None = None) -> str:
     control = t.control_radius
     card = t.card_radius
     border = t.border_width
+    # A status chip is filled, not outlined: the role's own colour, white on
+    # top, no border. `chip_*` is a separate set from the role colours because
+    # a green that reads as text on a navy page is too light to carry white.
     role_rules = "\n".join(
-        f'QLabel#Chip[role="{name}"] {{ color: {t.role(name)};'
-        f" border: {border}px solid {t.role(name)}; }}"
+        f'QLabel#Chip[role="{name}"] {{ color: {t.chip_text};'
+        f" background: {t.chip(name)}; border: 0; }}"
         for name in ("ok", "warn", "bad", "info", "muted")
     )
     line_rules = "\n".join(
@@ -240,7 +276,7 @@ def stylesheet(tokens: Tokens | None = None) -> str:
     )
     chunk_rules = "\n".join(
         f'QProgressBar[level="{name}"]::chunk {{ background: {t.role(name)};'
-        f" border-radius: {max(1, control // 4)}px; }}"
+        f" border-radius: 5px; }}"
         for name in ("ok", "warn", "bad", "info")
     )
     return f"""
@@ -270,8 +306,9 @@ QLabel#SectionTitle {{
 QLabel#Mono {{ font-family: Consolas, "DejaVu Sans Mono", monospace; font-size: 12px; }}
 QLabel#Hint {{ color: {t.text_dim}; font-size: 11.5px; }}
 QLabel#Chip {{
-    background: {t.surface_alt}; border: {border}px solid {t.line};
-    border-radius: {max(4, control // 2)}px; padding: 3px 10px; font-size: 12px;
+    background: {t.chip_muted}; color: {t.chip_text};
+    border: 0; border-radius: {max(6, control // 2)}px;
+    padding: 4px 12px; font-size: 12px; font-weight: 600;
 }}
 {role_rules}
 QLabel#Banner {{
@@ -289,11 +326,23 @@ QFrame#Tile {{
     border-radius: {card}px;
 }}
 QFrame#Sidebar {{ background: {t.surface}; border: 0; }}
+/* The panel behind a tray click: a floating card, so it needs a border and
+   the page behind it is whatever the desktop is. */
+QFrame#TrayPopup {{
+    background: {t.surface}; border: {border}px solid {t.line};
+    border-radius: {card}px;
+}}
+QFrame#TrayPopup QLabel {{ background: transparent; }}
 QPushButton#Nav {{
     background: transparent; border: 0; border-radius: {control}px;
-    padding: 9px 12px; text-align: left; color: {t.text_dim}; font-size: 13px;
+    padding: 10px 14px; text-align: left; color: {t.text_dim}; font-size: 13px;
+    margin: 2px 6px;
 }}
 QPushButton#Nav:hover {{ background: {t.surface_alt}; color: {t.text}; }}
+/* A sidebar item opens a menu; Qt's little arrow landed as a stray dot at the
+   button's edge in both themes. The row already reads as a control. */
+QPushButton#Nav::menu-indicator {{ image: none; width: 0; height: 0; }}
+QPushButton#Ghost[compact="true"]::menu-indicator {{ image: none; width: 0; height: 0; }}
 /* Day chips and the mode control: same shape, one filled when chosen. */
 QPushButton#DayChip, QPushButton#Segment {{
     background: transparent; border: {border}px solid {t.line};
@@ -308,9 +357,18 @@ QPushButton#DayChip:checked, QPushButton#Segment:checked {{
     font-weight: 600;
 }}
 QPushButton#Nav:checked {{
-    background: {t.surface_alt}; color: {t.accent}; font-weight: 600;
+    background: {t.accent}; color: {t.accent_text}; font-weight: 600;
 }}
+QPushButton#Nav:checked:hover {{ background: {t.accent_hover}; }}
 QLabel#CardSub {{ color: {t.text_dim}; font-size: 11.5px; }}
+/* The status dot beside a state in words: filled with the role's chip colour,
+   so a status never looks like a button. */
+QLabel#StatusDot {{ border-radius: 4px; background: {t.chip_muted}; }}
+QLabel#StatusDot[role="ok"] {{ background: {t.chip_ok}; }}
+QLabel#StatusDot[role="warn"] {{ background: {t.chip_warn}; }}
+QLabel#StatusDot[role="bad"] {{ background: {t.chip_bad}; }}
+QLabel#StatusDot[role="info"] {{ background: {t.chip_info}; }}
+QLabel#StatusDot[role="muted"] {{ background: {t.chip_muted}; }}
 QLabel#CardUsed {{ font-size: 15px; font-weight: 600; }}
 QLabel#SecurityLine {{ font-size: 13px; }}
 
@@ -341,10 +399,10 @@ QFrame#StudyBanner {{
 }}
 
 QProgressBar {{
-    background: {t.track}; border: 0; border-radius: {max(1, control // 4)}px;
-    height: 8px; text-align: center;
+    background: {t.track}; border: 0; border-radius: 5px;
+    height: 10px; text-align: center;
 }}
-QProgressBar::chunk {{ background: {t.info}; border-radius: {max(1, control // 4)}px; }}
+QProgressBar::chunk {{ background: {t.info}; border-radius: 5px; }}
 {chunk_rules}
 
 /* A button is neutral unless it is *the* action of the screen. Every button
@@ -355,15 +413,19 @@ QProgressBar::chunk {{ background: {t.info}; border-radius: {max(1, control // 4
 QPushButton {{
     background: {t.surface_alt}; color: {t.text};
     border: {border}px solid {t.line};
-    border-radius: {control}px; padding: 7px 14px; font-size: 12.5px;
+    border-radius: {control}px; padding: 8px 16px; font-size: 12.5px;
 }}
 QPushButton:hover {{ background: {t.line}; }}
 QPushButton:disabled {{ background: {t.track}; color: {t.text_dim}; }}
 QPushButton#Primary {{
     background: {t.accent}; color: {t.accent_text}; border: 0;
+    padding: 9px 18px; font-size: 13px; font-weight: 600;
 }}
 QPushButton#Primary:hover {{ background: {t.accent_hover}; }}
 QPushButton#Primary:disabled {{ background: {t.track}; color: {t.text_dim}; }}
+QPushButton#Ghost[compact="true"] {{
+    padding: 3px 10px; font-size: 11.5px; border-radius: {max(6, control - 2)}px;
+}}
 QPushButton#Ghost {{
     background: transparent; border: {border}px solid {t.line}; color: {t.text};
 }}

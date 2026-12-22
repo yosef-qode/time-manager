@@ -22,6 +22,8 @@ environment, and prints every step:
    15. R.E.P.O.         running -> WAIT (documented coarseness); gone -> enforce
    16. TFT              shared match process never kills the wrong game; a
                         verified TFT mode is a confident WAIT
+   16b. TFT's own client a synthetic process list with a TFT install path fires;
+                        one with only League running does not
    17. shared routing   the real guard merges LoL+TFT verdicts fail-safe
 
 Runs on any OS: the machine is the fake process source and the "game" is a
@@ -507,6 +509,33 @@ def run(verbose: bool = True) -> dict:
             tft_shared.in_session is True and tft_shared.confidence == 0.5
             and tft_verified.in_session is True and tft_verified.confidence == 1.0,
             f"mode CLASSIC -> WAIT 0.5; mode TFT -> '{tft_verified.detail[:32]}…'",
+        ))
+
+        # TFT's own client (patch 18.6+): the detector keys on the install path,
+        # so it fires on a renamed build and stays quiet when only League runs.
+        tft_own_host = DetectorHost(timeout_ms=1000)
+        tft_own_host.register(TftDetector(clock=clock.mono))
+        tft_own = _probe_verdict(tft_own_host, "teamfight_tactics", SessionProbe(
+            running_exes=frozenset({"tftclient-win64-shipping.exe"}),
+            running_paths=frozenset({
+                "c:\\riot games\\teamfight tactics\\live\\tft\\binaries\\win64"
+                "\\tftclient-win64-shipping.exe"
+            }),
+            hints={},
+        ))
+        league_only = _probe_verdict(tft_own_host, "teamfight_tactics", SessionProbe(
+            running_exes=frozenset({GAME, CLIENT}),
+            running_paths=frozenset({
+                "c:\\riot games\\league of legends\\game\\league of legends.exe"
+            }),
+            hints={},
+        ))
+        steps.append(Step(
+            "TFT's own client: path fires, League does not",
+            tft_own.in_session is True and tft_own.confidence == 1.0
+            and "TFT client" in tft_own.detail
+            and "TFT client" not in league_only.detail,
+            f"TFT path -> confident WAIT; League only -> '{league_only.detail[:40]}…'",
         ))
 
         # Shared-exe routing through the REAL guard: a TFT rule probing a live

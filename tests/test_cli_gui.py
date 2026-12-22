@@ -145,7 +145,8 @@ def test_gui_shot_writes_screenshots(tmp_path):
                      "session_editor-ar.png", "session_editor.png",
                      "sessions-ar.png", "sessions.png",
                      "settings-ar.png", "settings.png",
-                     "tour-ar.png", "tour.png"]
+                     "tour-ar.png", "tour.png",
+                     "tray_popup-ar.png", "tray_popup.png"]
     assert "wrote" in result.stdout
     for name in paths:
         assert (tmp_path / name).stat().st_size > 5_000

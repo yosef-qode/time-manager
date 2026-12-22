@@ -20,6 +20,11 @@ class SessionProbe:
 
     # Lowercased exe names currently running, e.g. {"leagueclient.exe", ...}.
     running_exes: frozenset[str]
+    # Full image paths (lowercased) when the caller has them. A detector that
+    # needs to tell two builds of the same engine apart (TFT's own client vs
+    # the League client) can only do that by path: image names get renamed,
+    # install roots do not.
+    running_paths: frozenset[str] = frozenset()
     # Foreground process exe (lowercased) or None if unknown.
     foreground_exe: str | None = None
     # Free-form extra signals (window titles if title-logging enabled, child

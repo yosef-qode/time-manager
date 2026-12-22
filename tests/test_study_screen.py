@@ -44,14 +44,37 @@ def test_today_comes_first_then_upcoming_then_finished():
     assert view.count_label.endswith("3 scheduled")
 
 
-def test_a_finished_sitting_today_moves_to_history():
+def test_a_sitting_that_ran_today_moves_to_history():
+    """Recorded time is what makes a sitting finished: this one has it."""
+    ran = item(id=1, start_time="08:00", duration_seconds=1800)
+    snapshot = Snapshot(study_sessions=[
+        ran,
+        item(id=2, start_time="16:00"),
+    ], study_count=2,
+        study_activity={viewmodel.session_key(ran): {"active_seconds": 1500,
+                                                     "passive_seconds": 0,
+                                                     "away_seconds": 0}})
+    view = viewmodel.sessions_view(snapshot, NOW)
+    assert [row.session_id for row in view.today] == [2]
+    assert [row.session_id for row in view.past] == [1]
+    assert view.past[0].not_started is False
+
+
+def test_a_sitting_that_never_started_is_not_shown_as_finished():
+    """Its window is over and nothing was ever recorded: it did not run.
+
+    It used to appear under Finished as if it had, which is the display bug
+    this covers. It now has its own group and says "not started" on the row.
+    """
     snapshot = Snapshot(study_sessions=[
         item(id=1, start_time="08:00", duration_seconds=1800),
         item(id=2, start_time="16:00"),
     ], study_count=2)
     view = viewmodel.sessions_view(snapshot, NOW)
     assert [row.session_id for row in view.today] == [2]
-    assert [row.session_id for row in view.past] == [1]
+    assert [row.session_id for row in view.missed] == [1]
+    assert view.missed[0].not_started is True
+    assert view.past == ()
 
 
 def test_active_session_gets_the_banner_and_the_chip():

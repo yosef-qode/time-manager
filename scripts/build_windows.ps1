@@ -48,6 +48,16 @@ if ($LASTEXITCODE -ne 0) { throw "The frozen build cannot open the study reader 
 # instead: it checks each family's files and licence, and that Qt registers it.
 & $exe --font-selftest
 if ($LASTEXITCODE -ne 0) { throw "The frozen build cannot load the bundled typefaces (see above)." }
+# The rule rows show each app's own icon, extracted with the Windows shell icon
+# provider. On this machine that is verifiable and on any other it is not, which
+# is exactly why the frozen Windows build checks it: two real executables must
+# give two different icons, and both must cache and read back. A skip here is a
+# failure, because on Windows there is nothing to skip.
+$iconOutput = & $exe --icon-selftest 2>&1
+$iconOutput | Write-Host
+if ($LASTEXITCODE -ne 0 -or ($iconOutput -join "`n") -match "skipped") {
+    throw "The frozen build cannot read a real executable icon (see above)."
+}
 Remove-Item "$env:TEMP\tm-smoke.db*" -ErrorAction SilentlyContinue
 
 # 5. Portable zip ----------------------------------------------------------------

@@ -55,6 +55,7 @@ def builtin_detectors() -> list[GameSessionDetector]:
     """Every detector that ships with the agent."""
     from app.core.detection.games.league_of_legends import LeagueOfLegendsDetector
     from app.core.detection.games.repo import RepoDetector
+    from app.core.detection.games.signals import running_process_paths
     from app.core.detection.games.teamfight_tactics import TftDetector
     from app.core.detection.games.valorant import ValorantDetector
 
@@ -62,7 +63,9 @@ def builtin_detectors() -> list[GameSessionDetector]:
         LeagueOfLegendsDetector(),
         ValorantDetector(),
         RepoDetector(),
-        TftDetector(),
+        # The only detector that needs image paths: TFT and League are the same
+        # engine family, and the path is what tells their clients apart.
+        TftDetector(path_provider=running_process_paths),
     ]
 
 
@@ -286,6 +289,7 @@ def _builtin_with(**kw) -> list[GameSessionDetector]:
         log_scan_enabled=riot_log_scan,
         phase_reader=kw.get("phase_reader"),
         settle_seconds=settle,
+        path_provider=kw.get("path_provider"),
     )
     valorant = ValorantDetector(
         log_watcher=ShooterGameLogWatcher() if kw.get("log_watcher") is not None else None,

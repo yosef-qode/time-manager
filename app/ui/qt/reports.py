@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QGridLayout, QHBoxLayout, QProgressBar,
 
 from app.i18n import tr
 from app.ui import viewmodel
-from app.ui.qt.widgets import (EmptyState, Panel, StatTileCard, label,
+from app.ui.qt.widgets import (EmptyState, Glyph, Panel, StatTileCard, label,
                                repolish, sync_bar_direction)
 
 
@@ -96,6 +96,10 @@ class ReportsPage(QWidget):
         self.empty_action = self.empty.action_clicked
 
     # ------------------------------------------------------------------ paint
+    def set_icon_provider(self, provider) -> None:
+        """`provider(rule_id) -> QPixmap | None`, from the window's icon cache."""
+        self._icon_for = provider
+
     def _clear_table(self) -> None:
         while self.table_layout.count():
             item = self.table_layout.takeAt(0)
@@ -145,10 +149,24 @@ class ReportsPage(QWidget):
         self.table_layout.setColumnMinimumWidth(4, 44)
         self.table_layout.setHorizontalSpacing(8)
         for index, row in enumerate(rows, start=1):
+            # The rule's own icon, then its name: the same mark the dashboard
+            # row carries, and the same letter avatar when there is none.
+            holder = QWidget()
+            holder_row = QHBoxLayout(holder)
+            holder_row.setContentsMargins(0, 0, 0, 0)
+            holder_row.setSpacing(8)
+            glyph = Glyph(row.title, size=22)
+            pixmap = getattr(self, "_icon_for", None)
+            if callable(pixmap):
+                found = pixmap(row.rule_id)
+                if found is not None:
+                    glyph.set_pixmap(found)
+            holder_row.addWidget(glyph)
             title = label(row.title, "CardTitle")
             title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             title.setToolTip(row.title)
-            self.table_layout.addWidget(title, index, 0)
+            holder_row.addWidget(title, 1)
+            self.table_layout.addWidget(holder, index, 0)
             cells = (
                 viewmodel.format_duration(row.today_seconds),
                 row.yesterday_text,

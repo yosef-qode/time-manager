@@ -301,3 +301,60 @@ class ClientPhaseReader:
         if phase in SESSION_PHASES:
             return True
         return False
+
+
+class ProcessPathCache:
+    """Full image paths for running processes, resolved once per pid.
+
+    `psutil` raises AccessDenied for a lot of system processes on Windows, so a
+    path is best-effort and an unknown path is simply unknown. The cache is the
+    point: a path never changes while a process lives, so the expensive `exe()`
+    call happens once per process, not once per monitoring tick.
+    """
+
+    def __init__(self) -> None:
+        self._paths: dict[int, str] = {}
+        self._psutil = None
+
+    def _module(self):
+        if self._psutil is None:
+            import psutil  # local import: keeps core importable without it
+
+            self._psutil = psutil
+        return self._psutil
+
+    def paths(self) -> frozenset[str]:
+        psutil = self._module()
+        alive: dict[int, str] = {}
+        try:
+            processes = list(psutil.process_iter(["pid"]))
+        except Exception:  # noqa: BLE001 - a process table we cannot read is "no evidence"
+            return frozenset(self._paths.values())
+        for process in processes:
+            pid = process.info.get("pid")
+            if pid is None:
+                continue
+            known = self._paths.get(pid)
+            if known is None:
+                try:
+                    known = process.exe()
+                except Exception:  # noqa: BLE001 - AccessDenied is normal on Windows
+                    continue
+                if not known:
+                    continue
+                self._paths[pid] = known
+            alive[pid] = known
+        # Forget dead pids so the cache cannot grow without bound.
+        self._paths = alive
+        return frozenset(alive.values())
+
+
+_path_cache = ProcessPathCache()
+
+
+def running_process_paths() -> frozenset[str]:
+    """Best-effort full image paths of everything running right now."""
+    try:
+        return _path_cache.paths()
+    except Exception:  # noqa: BLE001 - path evidence must never break a probe
+        return frozenset()

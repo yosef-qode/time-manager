@@ -126,3 +126,53 @@ def test_a_row_keeps_its_icon_when_the_browser_reports_none_next_time(window, se
     window.refresh()
     again = window.cards[web_row.rule_id].glyph.pixmap()
     assert not again.isNull(), "the cached icon is still the target's own"
+
+
+# ------------------------------------------- executable icons (path-keyed)
+def test_the_executable_icon_is_keyed_by_its_path_not_its_name():
+    """Two builds can share an image name; each keeps its own icon."""
+    from app.ui.qt.icons import executable_icon_key
+
+    one = executable_icon_key(r"C:\\Games\\PBE\\League of Legends.exe")
+    two = executable_icon_key(r"C:\\Riot Games\\League of Legends.exe")
+    assert one != two
+    # The same file written two ways is the same entry, or the cache would
+    # grow a copy per spelling.
+    assert executable_icon_key("/usr/bin/ls") == executable_icon_key("/usr/bin/ls")
+
+
+def test_a_target_resolves_to_its_path_or_to_nothing():
+    from app.ui.qt.icons import resolve_executable
+
+    assert resolve_executable("/usr/bin/ls") == "/usr/bin/ls"
+    assert resolve_executable("ls", {"ls": "/usr/bin/ls"}) == "/usr/bin/ls"
+    assert resolve_executable("nothing-here.exe") == ""
+    assert resolve_executable("") == ""
+
+
+def test_an_executable_icon_caches_on_disk_and_reads_back(qapp, tmp_path):
+    """What the Windows path relies on, exercised with a real file here.
+
+    The icon *content* is only the shell's on Windows; the machinery around it
+    - extract, write to the profile, read back without touching the file again
+    - is the same everywhere, and that is what this holds.
+    """
+    from app.ui.qt.icons import IconCache, executable_icon_key
+
+    target = "/usr/bin/ls"
+    key = executable_icon_key(target)
+    cache = IconCache(tmp_path / "icons")
+    first = cache.store_executable(key, target)
+    assert first is not None and not first.isNull()
+    assert cache._file(key).is_file()
+    fresh = IconCache(tmp_path / "icons")
+    again = fresh.get(key)
+    assert again is not None and again.width() == first.width()
+
+
+def test_the_icon_selftest_is_honest_about_its_platform():
+    """The gate script greps this output: ok on Windows, skipped elsewhere."""
+    from app.cli.icon_selftest import run_icon_selftest
+
+    code = run_icon_selftest()
+    assert code == 0

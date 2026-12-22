@@ -22,6 +22,7 @@ from app.ui.qt.rule_editor import RuleDialog
 from app.ui.qt.extension_help import ExtensionHelpDialog
 from app.ui.qt.settings_dialog import SettingsDialog
 from app.ui.qt.tray import QtNotifier, TrayController
+from app.ui.qt.tray_popup import TrayPopup
 
 log = logging.getLogger(__name__)
 
@@ -139,7 +140,8 @@ def _size_to_content(widget, app) -> None:
 
 
 def render_screenshots(out_dir: str | Path, service: AgentService | None = None,
-                       *, theme_choice: str | None = None) -> list[Path]:
+                       *, theme_choice: str | None = None,
+                       icon_wait: float = 0.0) -> list[Path]:
     """Render dashboard/editor/settings/tray offscreen; returns the file paths.
 
     `theme_choice` renders the same screens in `light` or `dark` instead of
@@ -167,6 +169,12 @@ def render_screenshots(out_dir: str | Path, service: AgentService | None = None,
     window.refresh()
     window.refresh_timeline()
     app.processEvents()
+    if icon_wait:
+        # The demo's sites have no browser to hand over a favicon, so the app
+        # fetches each site's own /favicon.ico. A screenshot run gives those
+        # fetches a few seconds; the app itself never waits for them.
+        window.wait_for_icons(icon_wait)
+        app.processEvents()
 
     target = out / "dashboard.png"
     window.grab().save(str(target))
@@ -259,6 +267,20 @@ def render_screenshots(out_dir: str | Path, service: AgentService | None = None,
         session_dialog.grab().save(str(target))
         written.append(target)
         session_dialog.close()
+
+    # The tray panel. A real tray menu cannot be photographed, so the panel
+    # behind a click is rendered from the shipping widget instead.
+    popup = TrayPopup()
+    popup.set_icon_provider(window.icon_for_rule)
+    popup.set_snapshot(service.snapshot())
+    popup.adjustSize()
+    popup.show()
+    app.processEvents()
+    popup.repaint()
+    target = out / "tray_popup.png"
+    popup.grab().save(str(target))
+    written.append(target)
+    popup.close()
 
     # The extension Help dialog behind the Browser extension panel's Help
     # button: the folder and the token are masked here (the token is a
@@ -361,6 +383,18 @@ def render_screenshots(out_dir: str | Path, service: AgentService | None = None,
             session_ar.grab().save(str(target))
             written.append(target)
             session_ar.close()
+
+        popup_ar = TrayPopup()
+        popup_ar.set_icon_provider(window.icon_for_rule)
+        popup_ar.set_snapshot(service.snapshot())
+        popup_ar.adjustSize()
+        popup_ar.show()
+        app.processEvents()
+        popup_ar.repaint()
+        target = out / "tray_popup-ar.png"
+        popup_ar.grab().save(str(target))
+        written.append(target)
+        popup_ar.close()
 
         help_ar = ExtensionHelpDialog(service, parent=window)
         help_ar.resize(620, 560)

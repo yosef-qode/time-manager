@@ -27,7 +27,7 @@ def result():
 def test_every_step_passes(result):
     failed = [step.name for step in result["steps"] if not step.ok]
     assert result["ok"] is True, f"failing steps: {failed}"
-    assert len(result["steps"]) == 21
+    assert len(result["steps"]) == 22
 
 
 def test_the_fail_safe_steps_are_present(result):
@@ -77,7 +77,7 @@ def test_cli_prints_a_transcript_and_exits_zero():
     assert proc.returncode == 0, proc.stderr
     assert "ALL PASS" in proc.stdout
     assert "[PASS] live match -> WAIT" in proc.stdout
-    assert "21/21" in proc.stdout
+    assert "22/22" in proc.stdout
 
 
 def test_cli_json_mode_is_machine_readable():

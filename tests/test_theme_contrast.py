@@ -58,11 +58,18 @@ def pairs(palette: theme.Palette):
         ("danger label, hover", palette.danger_text, palette.danger_hover, TEXT_MIN),
         # the pause banner
         ("banner text", palette.banner_text, palette.banner_bg, TEXT_MIN),
-        # status text: chips, the security banner, the tour outline
+        # status text: the security banner, the tour outline, and the hint
+        # lines. A chip is a solid fill now, so its label is checked against
+        # the fill it actually paints on, not against a surface colour.
         *[
-            (f"{role} on chip", palette.role(role), palette.surface_alt, TEXT_MIN)
+            (f"{role} chip label", palette.chip_text, palette.chip(role), TEXT_MIN)
             for role in ("ok", "warn", "bad", "info", "muted")
         ],
+        # A chip's fill is not held to the 3:1 boundary rule: WCAG applies that
+        # to controls that must be *perceived* as an outline, and a chip is a
+        # text-bearing fill whose label is checked above. On the navy card the
+        # dark red fill is 2.6:1 against the card and still reads as a red chip.
+
         *[
             (f"{role} on card", palette.role(role), palette.surface, TEXT_MIN)
             for role in ("ok", "warn", "bad", "info")

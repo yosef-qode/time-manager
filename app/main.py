@@ -328,7 +328,8 @@ def cmd_gui(db_path: str | None) -> int:
     return run_gui(db_path)
 
 
-def cmd_gui_shot(db_path: str | None, out_dir: str | None) -> int:
+def cmd_gui_shot(db_path: str | None, out_dir: str | None,
+                 icon_wait: float = 0.0, theme_choice: str | None = None) -> int:
     """Render the GUI offscreen to PNGs (docs/CI; needs no display)."""
     import os
 
@@ -340,7 +341,8 @@ def cmd_gui_shot(db_path: str | None, out_dir: str | None) -> int:
     service = demo_service(db_path)
     service.start()
     create_app()
-    written = render_screenshots(target_dir, service=service)
+    written = render_screenshots(target_dir, service=service, icon_wait=icon_wait,
+                                 theme_choice=theme_choice)
     service.stop()
     for path in written:
         print(f"  wrote {path}")
@@ -618,6 +620,8 @@ def main(argv: list[str] | None = None) -> int:
                        help="check that this build can open the study reader")
     group.add_argument("--font-selftest", action="store_true",
                        help="check that this build carries the bundled typefaces")
+    group.add_argument("--icon-selftest", action="store_true",
+                       help="check that this build can read a real executable's icon")
     group.add_argument("--detector-selftest", action="store_true",
                        help="end-to-end game-detector (LoL) fail-safe test")
     group.add_argument("--gui", action="store_true",
@@ -630,6 +634,11 @@ def main(argv: list[str] | None = None) -> int:
                        help="show anti-bypass status and the security audit trail")
     parser.add_argument("--tick", type=int, default=5, help="simulator tick seconds")
     parser.add_argument("--out", default=None, help="output directory for --gui-shot")
+    parser.add_argument("--shot-theme", default=None,
+                        choices=["airy", "navy", "fluent"],
+                        help="render --gui-shot in this theme instead of the saved one")
+    parser.add_argument("--icons-wait", type=float, default=0.0,
+                        help="seconds --gui-shot gives favicon fetches to land")
     args = parser.parse_args(argv)
 
     try:
@@ -653,6 +662,10 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_ipc_selftest()
         if args.reader_selftest:
             return cmd_reader_selftest()
+        if args.icon_selftest:
+            from app.cli.icon_selftest import run_icon_selftest
+
+            return run_icon_selftest()
         if args.font_selftest:
             return cmd_font_selftest()
         if args.detector_selftest:
@@ -660,7 +673,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.gui:
             return cmd_gui(args.db)
         if args.gui_shot:
-            return cmd_gui_shot(args.db, args.out)
+            return cmd_gui_shot(args.db, args.out, args.icons_wait, args.shot_theme)
         if args.status_json:
             return cmd_status_json(args.db)
         return cmd_simulate(args.simulate or 40, args.tick)

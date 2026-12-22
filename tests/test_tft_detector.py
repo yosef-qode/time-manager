@@ -147,3 +147,70 @@ def test_preset():
     preset = TftDetector().preset()
     assert preset["id"] == "teamfight_tactics"
     assert GAME in preset["executables"] and CLIENT in preset["executables"]
+
+
+# ------------------------------------------- TFT's own client (patch 18.6+)
+#: The path a real install uses, from a 2026-12-09 troubleshooting guide that
+#: walks through adding this exact executable to Windows' graphics settings.
+TFT_PATH = (r"C:\Riot Games\Teamfight Tactics\Live\TFT\Binaries\Win64"
+            r"\TFTClient-Win64-Shipping.exe")
+TFT_EXE = "tftclient-win64-shipping.exe"
+
+
+def probe_paths(*paths, exes=()):
+    return SessionProbe(running_exes=frozenset(exes), running_paths=frozenset(paths),
+                        hints={})
+
+
+def test_a_tft_install_path_is_a_confident_session():
+    """The primary test is the path: TFT has its own client since 18.6, so a
+    match there can be enforced without touching League."""
+    clock = FakeClock()
+    verdict = detector(clock=clock).probe(probe_paths(TFT_PATH, exes=(TFT_EXE,)))
+    assert verdict.in_session is True
+    assert verdict.confidence == 1.0
+    assert "TFT client" in verdict.detail
+
+
+def test_the_path_wins_even_when_the_image_was_renamed():
+    """A rename must not silence the detector: same install root, new name."""
+    renamed = TFT_PATH.replace("TFTClient-Win64-Shipping.exe", "TftClient2.exe")
+    verdict = detector(clock=FakeClock()).probe(
+        probe_paths(renamed, exes=("tftclient2.exe",))
+    )
+    assert verdict.in_session is True and verdict.confidence == 1.0
+
+
+def test_a_league_install_path_is_not_tft():
+    """League's own client under its own root must not be read as TFT."""
+    league = r"C:\Riot Games\League of Legends\Game\League of Legends.exe"
+    verdict = detector(clock=FakeClock()).probe(
+        probe_paths(league, exes=("league of legends.exe",))
+    )
+    assert not (verdict.in_session and verdict.confidence == 1.0
+                and "TFT client" in verdict.detail)
+
+
+def test_only_league_running_does_not_fire_tft():
+    verdict = detector(clock=FakeClock()).probe(probe(GAME, CLIENT))
+    assert "TFT client" not in verdict.detail
+
+
+def test_the_unconfirmed_name_still_fires_without_a_path():
+    """Where the process table gives no path (AccessDenied), the name is the
+    secondary check - clearly marked unconfirmed in the module constants."""
+    verdict = detector(clock=FakeClock()).probe(probe(TFT_EXE))
+    assert verdict.in_session is True and verdict.confidence == 1.0
+
+
+def test_the_path_provider_is_used_when_the_probe_has_none():
+    called: list[int] = []
+
+    def provider():
+        called.append(1)
+        return frozenset({TFT_PATH})
+
+    det = TftDetector(settle_seconds=30, clock=FakeClock().mono, path_provider=provider)
+    verdict = det.probe(probe())
+    assert called, "the provider must be consulted when the probe carries no paths"
+    assert verdict.in_session is True and verdict.confidence == 1.0

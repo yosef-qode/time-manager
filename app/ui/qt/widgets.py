@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TypeVar
 
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -15,6 +15,7 @@ from PySide6.QtGui import (
     QPixmap,
 )
 from PySide6.QtWidgets import (
+    QAbstractScrollArea,
     QAbstractSpinBox,
     QApplication,
     QButtonGroup,
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QProgressBar,
     QPushButton,
     QSizePolicy,
@@ -72,6 +74,37 @@ class Chip(QLabel):
         self.set_role(role)
 
 
+class StatusPill(QWidget):
+    """A state, not an action: a coloured dot and the state in words.
+
+    A filled chip reads as a button when it sits in a row of buttons, which is
+    exactly what happened to the monitoring state on the dashboard toolbar.
+    The dot carries the colour, the words carry the state, and nothing about
+    it looks pressable.
+    """
+
+    def __init__(self, text: str = "", role: str = "muted") -> None:
+        super().__init__()
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        self.dot = QLabel()
+        self.dot.setObjectName("StatusDot")
+        self.dot.setFixedSize(8, 8)
+        layout.addWidget(self.dot, 0, Qt.AlignVCenter)
+        self.label = label(text, "CardSub")
+        layout.addWidget(self.label)
+        self.update_text(text, role)
+
+    def text(self) -> str:
+        return self.label.text()
+
+    def update_text(self, text: str, role: str) -> None:
+        self.label.setText(text)
+        self.dot.setProperty("role", role)
+        repolish(self.dot)
+
+
 def sync_bar_direction(bar: QProgressBar) -> None:
     """Make a progress bar fill from the reading edge.
 
@@ -88,15 +121,48 @@ def sync_bar_direction(bar: QProgressBar) -> None:
 SpinT = TypeVar("SpinT", bound=QAbstractSpinBox)
 
 
+class WheelGuard(QObject):
+    """The wheel scrolls the page; it never changes a value.
+
+    Qt hands a wheel event to a focused spin box or combo box and the control
+    steps its value, so scrolling a long form silently edits a setting. The
+    guard eats that event and passes it to the scroll area behind the control,
+    so the page scrolls as the hand expects and nothing is changed.
+    """
+
+    def eventFilter(self, watched, event):  # noqa: N802 - Qt API
+        if event.type() != QEvent.Type.Wheel:
+            return False
+        scroll = watched.parentWidget()
+        while scroll is not None and not isinstance(scroll, QAbstractScrollArea):
+            scroll = scroll.parentWidget()
+        if scroll is not None:
+            QApplication.sendEvent(scroll.viewport(), event)
+        return True  # the control itself never sees it
+
+
+def guard_wheel(widget: QWidget) -> QWidget:
+    """Stop the wheel from changing `widget`'s value."""
+    guard = WheelGuard(widget)
+    widget.installEventFilter(guard)
+    widget.setProperty("wheel_guarded", True)
+    return widget
+
+
 def plain_field(widget: SpinT) -> SpinT:
     """Drop the platform stepper from a number field.
 
     The stepper is painted inside the themed field, so it lands half outside
     the rounded border: two hairlines on the edge that read as a stray mark
     and make the field look unlike every other input. The value and its unit
-    are the control; typing, the arrow keys and the wheel still change it.
+    are the control; typing and the arrow keys still change it.
+
+    The wheel does not: every number field in the app comes through here, so
+    this is also the one place the wheel guard has to be installed, and
+    scrolling a form can never edit a setting.
     """
     widget.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+    guard_wheel(widget)
     return widget
 
 
@@ -126,6 +192,7 @@ class ComboBox(QComboBox):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        guard_wheel(self)
         self._sync_direction()
 
     def changeEvent(self, event) -> None:
@@ -256,10 +323,14 @@ class Glyph(QLabel):
 
     SIZE = 34
 
-    def __init__(self, text: str = "") -> None:
+    def __init__(self, text: str = "", size: int | None = None) -> None:
         super().__init__()
         self.setObjectName("Glyph")
-        self.setFixedSize(self.SIZE, self.SIZE)
+        # The box is fixed in both directions, so a row never changes height
+        # or alignment when an icon replaces the letter or the letter comes
+        # back.
+        self._size = size or self.SIZE
+        self.setFixedSize(self._size, self._size)
         self.setAlignment(Qt.AlignCenter)
         self.set_initial(text)
 
@@ -270,7 +341,7 @@ class Glyph(QLabel):
 
     def set_pixmap(self, pixmap: QPixmap) -> None:
         self.setText("")
-        self.setPixmap(pixmap.scaled(self.SIZE, self.SIZE, Qt.KeepAspectRatio,
+        self.setPixmap(pixmap.scaled(self._size, self._size, Qt.KeepAspectRatio,
                                      Qt.SmoothTransformation))
 
 
@@ -283,6 +354,7 @@ class RuleCard(QFrame):
 
     toggle_requested = Signal(int, bool)
     edit_requested = Signal(int)
+    delete_requested = Signal(int)
 
     def __init__(self, row: RuleRow, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -291,67 +363,88 @@ class RuleCard(QFrame):
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
 
         outer = QHBoxLayout(self)
-        outer.setContentsMargins(14, 12, 14, 12)
-        outer.setSpacing(12)
+        outer.setContentsMargins(16, 14, 16, 14)
+        outer.setSpacing(14)
 
-        self.glyph = Glyph(row.title or row.name)
-        outer.addWidget(self.glyph, 0, Qt.AlignTop)
+        # The mockup's row, read in the direction the app is running: the
+        # status chip first, then what the rule limits with its description
+        # under it, then the bar with the minutes left beside it, and the
+        # app's own icon at the far edge.
+        self.state_chip = Chip(row.state_text, row.state_role)
+        outer.addWidget(self.state_chip, 0, Qt.AlignTop)
 
         body = QVBoxLayout()
-        body.setSpacing(6)
-
-        header = QHBoxLayout()
-        header.setSpacing(10)
+        body.setSpacing(7)
         self.title = label(row.title or row.name, "CardTitle")
-        header.addWidget(self.title)
-        self.state_chip = Chip(row.state_text, row.state_role)
-        header.addWidget(self.state_chip)
-        header.addStretch(1)
-        self._enabled = row.enabled
-        self.edit_button = QPushButton(tr("card.edit"))
-        self.edit_button.setObjectName("Ghost")
-        self.toggle_button = QPushButton(
-            tr("card.disable") if row.enabled else tr("card.enable")
-        )
-        self.toggle_button.setObjectName("Ghost")
-        header.addWidget(self.edit_button)
-        header.addWidget(self.toggle_button)
-        body.addLayout(header)
+        body.addWidget(self.title)
 
         self.subtitle = label(row.subtitle, "CardSub")
         body.addWidget(self.subtitle)
 
+        bar_row = QHBoxLayout()
+        bar_row.setSpacing(12)
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
         self.progress.setTextVisible(False)
-        self.progress.setFixedHeight(8)
-        body.addWidget(self.progress)
-
-        usage = QHBoxLayout()
-        self.percent = label("0%", "CardSub")
-        usage.addWidget(self.percent)
-        usage.addStretch(1)
-        self.used = label(f"{row.used_text} / {row.limit_text}", "CardUsed")
-        usage.addWidget(self.used)
-        usage.addSpacing(10)
+        self.progress.setFixedHeight(10)
+        bar_row.addWidget(self.progress, 1)
         self.remaining = label(row.remaining_text, "CardSub")
-        usage.addWidget(self.remaining)
-        body.addLayout(usage)
+        bar_row.addWidget(self.remaining, 0)
+        body.addLayout(bar_row)
 
+        # Under the bar, the numbers the row is about: used of the limit, the
+        # percentage, then what is running or what is left of the week.
+        meta = QHBoxLayout()
+        meta.setSpacing(10)
+        self.used = label(f"{row.used_text} / {row.limit_text}", "CardSub")
+        meta.addWidget(self.used)
+        self.percent = label("0%", "CardSub")
+        meta.addWidget(self.percent)
+        meta.addStretch(1)
         self.footnote = label(row.session_text, "CardSub")
-        body.addWidget(self.footnote)
-        # Only present when the rule has a weekly limit: no empty line for
-        # rules that do not have one.
+        meta.addWidget(self.footnote)
         self.week = label(row.week_text, "CardSub")
         self.week.setVisible(bool(row.week_text))
-        body.addWidget(self.week)
+        meta.addWidget(self.week)
+        body.addLayout(meta)
         outer.addLayout(body, 1)
 
-        self.edit_button.clicked.connect(lambda: self.edit_requested.emit(self.rule_id))
+        # The far edge: the app's icon, and one overflow control. The mockup
+        # has no per-row actions at all; a menu keeps every action reachable
+        # without a column of buttons fighting the icon.
+        side = QVBoxLayout()
+        side.setSpacing(6)
+        self.glyph = Glyph(row.title or row.name)
+        side.addWidget(self.glyph, 0, Qt.AlignHCenter)
+        self._enabled = row.enabled
+        self.more_button = QPushButton("\u22ef")
+        self.more_button.setObjectName("Ghost")
+        self.more_button.setProperty("compact", True)
+        self.more_button.setFixedWidth(30)
+        self.more_button.setToolTip(tr("card.more"))
+        self.more_button.setCursor(Qt.PointingHandCursor)
+        self.menu = QMenu(self)
+        self.edit_action = self.menu.addAction(tr("card.edit"))
+        self.toggle_action = self.menu.addAction(
+            tr("card.disable") if row.enabled else tr("card.enable")
+        )
+        self.menu.addSeparator()
+        self.delete_action = self.menu.addAction(tr("card.delete"))
+        self.more_button.setMenu(self.menu)
+        side.addWidget(self.more_button, 0, Qt.AlignHCenter)
+        side.addStretch(1)
+        outer.addLayout(side)
+
+        self.edit_action.triggered.connect(
+            lambda: self.edit_requested.emit(self.rule_id)
+        )
         # The label is translated, so the *state* decides the next action:
-        # comparing button text to "Disable" would break in any other language.
-        self.toggle_button.clicked.connect(
+        # comparing an action's text to "Disable" would break in any language.
+        self.toggle_action.triggered.connect(
             lambda: self.toggle_requested.emit(self.rule_id, not self._enabled)
+        )
+        self.delete_action.triggered.connect(
+            lambda: self.delete_requested.emit(self.rule_id)
         )
         self.update_row(row)
 
@@ -376,10 +469,11 @@ class RuleCard(QFrame):
         sync_bar_direction(self.progress)
         repolish(self.progress)
         self._enabled = row.enabled
-        self.edit_button.setText(tr("card.edit"))
-        self.toggle_button.setText(
+        self.edit_action.setText(tr("card.edit"))
+        self.toggle_action.setText(
             tr("card.disable") if row.enabled else tr("card.enable")
         )
+        self.delete_action.setText(tr("card.delete"))
 
 
 class StatTileCard(QFrame):

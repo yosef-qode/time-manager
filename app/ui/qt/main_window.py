@@ -8,8 +8,8 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QActionGroup, QCloseEvent
+from PySide6.QtCore import QByteArray, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QPixmap
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -36,12 +36,14 @@ from app.i18n import tr
 from app.service import AgentService
 from app.ui import viewmodel
 from app.ui.qt.appearance import appearance_manager, apply_theme_for, theme_choices
-from app.ui.qt.icons import IconCache, app_icon, running_executable_paths
+from app.ui.qt.icons import (FaviconFetcher, IconCache, app_icon,
+                             executable_icon_key, nav_icon, resolve_executable,
+                             running_executable_paths)
 from app.ui.qt.sizing import fit_window_to_screen
 from app.ui.qt.language import (apply_language_for, language_choices,
                                 language_manager, language_name)
 from app.ui.qt.widgets import (Chip, EmptyState, Panel, RuleCard, SecurityBanner,
-                               StatTileCard, label)
+                               StatTileCard, StatusPill, label)
 from app.ui.qt.reports import ReportsPage
 from app.ui.qt.sessions import SessionsPage
 from app.core.study.activity import StudyActivityProbe
@@ -112,9 +114,9 @@ class MainWindow(QMainWindow):
         # ------------------------------------------------------------- sidebar
         self.sidebar = QFrame()
         self.sidebar.setObjectName("Sidebar")
-        self.sidebar.setFixedWidth(186)
+        self.sidebar.setFixedWidth(212)
         side = QVBoxLayout(self.sidebar)
-        side.setContentsMargins(12, 16, 12, 16)
+        side.setContentsMargins(14, 20, 14, 18)
         side.setSpacing(4)
 
         self.brand = label(tr("mw.title"), "CardTitle")
@@ -132,6 +134,14 @@ class MainWindow(QMainWindow):
             button.setCheckable(True)
             button.setCursor(Qt.PointingHandCursor)
             side.addWidget(button)
+        # Every item carries its own glyph; the open one is a filled pill.
+        self._nav_kinds = {
+            self.nav_dashboard: "dashboard",
+            self.nav_sessions: "sessions",
+            self.nav_reports: "reports",
+            self.nav_rules: "rules",
+            self.nav_settings: "settings",
+        }
         self.nav_dashboard.setChecked(True)
         self.nav_dashboard.clicked.connect(lambda: self._select_nav("dashboard"))
         self.nav_sessions.clicked.connect(lambda: self._select_nav("sessions"))
@@ -180,6 +190,10 @@ class MainWindow(QMainWindow):
         self.guide_button.setObjectName("Nav")
         self.guide_button.clicked.connect(self.start_tour)
         side.addWidget(self.guide_button)
+        self._nav_kinds[self.guide_button] = "guide"
+        self._nav_kinds[self.theme_button] = "theme"
+        self._nav_kinds[self.language_button] = "language"
+        self.apply_nav_icons()
         shell.addWidget(self.sidebar)
 
         # ----------------------------------------------------------- main area
@@ -195,8 +209,8 @@ class MainWindow(QMainWindow):
         main_layout.addWidget(self.pages)
         dashboard_page = QWidget()
         outer = QVBoxLayout(dashboard_page)
-        outer.setContentsMargins(18, 16, 18, 12)
-        outer.setSpacing(12)
+        outer.setContentsMargins(26, 22, 26, 18)
+        outer.setSpacing(16)
         self.pages.addWidget(dashboard_page)
 
         header = QHBoxLayout()
@@ -210,7 +224,9 @@ class MainWindow(QMainWindow):
         header.addLayout(title_box)
         header.addStretch(1)
 
-        self.health_chip = Chip(tr("mw.chip_starting"), "muted")
+        # The monitoring state is a status, not an action: a dot and words, so
+        # it never reads as the third button in the toolbar row.
+        self.health_chip = StatusPill(tr("mw.chip_starting"), "muted")
         header.addWidget(self.health_chip)
 
         self.pause_button = QPushButton(tr("mw.pause"))
@@ -294,6 +310,10 @@ class MainWindow(QMainWindow):
         rules_header.addWidget(self.rules_meta)
         self.new_rule_button = QPushButton(tr("mw.new_rule"))
         self.new_rule_button.setObjectName("Primary")
+        # The mockup's "add a rule" is a button, not a link beside a title: a
+        # real height and a real icon size, so it reads as the action it is.
+        self.new_rule_button.setMinimumHeight(36)
+        self.new_rule_button.setCursor(Qt.PointingHandCursor)
         self.new_rule_button.clicked.connect(self._new_rule)
         rules_header.addWidget(self.new_rule_button)
         rules_column.addLayout(rules_header)
@@ -334,6 +354,7 @@ class MainWindow(QMainWindow):
         outer.addLayout(content, 1)
 
         self.reports = ReportsPage()
+        self.reports.set_icon_provider(self.icon_for_rule)
         self.reports.empty_action.connect(self._new_rule)
         self.pages.addWidget(self.reports)
 
@@ -364,6 +385,16 @@ class MainWindow(QMainWindow):
         # Real target icons, cached in the profile: a website's favicon as the
         # browser reported it, an app's own icon read from its executable.
         self.icons = IconCache()
+        # Sites whose icon the browser has not handed over yet: the app fetches
+        # `/favicon.ico` from the site itself, on a worker thread, and caches it.
+        # No third-party favicon service is involved, so the list of watched
+        # sites never leaves this machine.
+        self.favicons = FaviconFetcher(self.icons)
+        self._rule_pixmaps: dict[int, QPixmap] = {}
+        self._last_rows: list = []
+        self._icon_timer = QTimer(self)
+        self._icon_timer.timeout.connect(self._collect_favicons)
+        self._icon_timer.start(600)
         self._exe_paths: dict[str, str] = {}
         self._exe_paths_at = 0.0
         self._empty: EmptyState | None = None
@@ -746,7 +777,17 @@ class MainWindow(QMainWindow):
         applied = apply_theme_for(self.service, choice)
         log.info("UI theme set to %s (%s)", appearance_manager().choice(), applied)
 
+    def apply_nav_icons(self) -> None:
+        """Re-draw the sidebar glyphs in the active theme's own colours."""
+        from app.ui.qt import theme as theme_module
+
+        tokens = theme_module.active()
+        for button, kind in getattr(self, "_nav_kinds", {}).items():
+            button.setIcon(nav_icon(kind, tokens.text_dim, tokens.accent_text))
+            button.setIconSize(QSize(18, 18))
+
     def _on_theme_changed(self, _palette: str) -> None:
+        self.apply_nav_icons()
         self.retranslate_ui()
         self.refresh()
 
@@ -962,6 +1003,7 @@ class MainWindow(QMainWindow):
         executable that is running. A target with neither keeps the initial.
         """
         web_icons = getattr(snapshot, "web_icons", None) or {}
+        self._last_rows = list(rows)
         for row in rows:
             card = self._cards.get(row.rule_id)
             if card is None:
@@ -972,22 +1014,75 @@ class MainWindow(QMainWindow):
                 data_url = web_icons.get(row.target) or web_icons.get(row.name.lower())
                 if data_url:
                     pixmap = self.icons.store_data_url(key, data_url)
+                else:
+                    # Nothing from the browser: ask the site itself, in the
+                    # background. The letter avatar stays until it lands.
+                    self.favicons.request(key, (row.target or row.name).lower())
             elif pixmap is None:
-                pixmap = self._executable_icon(key, row.target)
+                pixmap = self._executable_icon(row)
             if pixmap is not None:
+                self._rule_pixmaps[row.rule_id] = pixmap
                 card.glyph.set_pixmap(pixmap)
+            else:
+                self._rule_pixmaps.pop(row.rule_id, None)
 
-    def _executable_icon(self, key: str, target: str):
-        """The running executable's icon, resolving its path at most twice a minute."""
+    def icon_for_rule(self, rule_id: int):
+        """The rule's icon if one is known, for the reports and the tray."""
+        return self._rule_pixmaps.get(rule_id)
+
+    def _collect_favicons(self) -> None:
+        """Paint the favicons that arrived since the last tick."""
+        arrived = self.favicons.poll()
+        if not arrived:
+            return
+        wanted = {self._icon_key(row): row.rule_id for row in self._last_rows}
+        changed = False
+        for key, pixmap in arrived:
+            rule_id = wanted.get(key)
+            if rule_id is None:
+                continue
+            self._rule_pixmaps[rule_id] = pixmap
+            card = self._cards.get(rule_id)
+            if card is not None:
+                card.glyph.set_pixmap(pixmap)
+            changed = True
+        if changed:
+            self.refresh()
+
+    def wait_for_icons(self, timeout: float = 8.0) -> None:
+        """Let pending favicon fetches finish (screenshots only, never the UI)."""
+        from PySide6.QtWidgets import QApplication
+
+        deadline = time.monotonic() + max(0.0, timeout)
+        while time.monotonic() < deadline and self.favicons.busy():
+            QApplication.processEvents()
+            time.sleep(0.05)
+        self._collect_favicons()
+
+    def _executable_icon(self, row):
+        """The executable's own icon, read from its path.
+
+        The path comes from the rule when it already holds one (a rule picked
+        with Browse), otherwise from the running process table, refreshed at
+        most twice a minute. The cache is keyed on that path rather than on the
+        image name, so two builds of the same name keep their own icons.
+        """
+        target = row.target or row.name
         name = (target or "").lower()
-        path = self._exe_paths.get(name)
+        path = resolve_executable(target)
         if not path:
             now = time.monotonic()
             if now - self._exe_paths_at > 30.0:
                 self._exe_paths = running_executable_paths()
                 self._exe_paths_at = now
-            path = self._exe_paths.get(name, "")
-        return self.icons.store_executable(key, path) if path else None
+            path = resolve_executable(target, self._exe_paths)
+        if not path:
+            return None
+        key = executable_icon_key(path, target)
+        cached = self.icons.get(key)
+        if cached is not None:
+            return cached
+        return self.icons.store_executable(key, path)
 
     @property
     def cards(self) -> dict[int, RuleCard]:
@@ -1016,6 +1111,7 @@ class MainWindow(QMainWindow):
             if card is None:
                 card = RuleCard(row)
                 card.toggle_requested.connect(self._toggle_rule)
+                card.delete_requested.connect(self._delete_rule)
                 card.edit_requested.connect(self._edit_rule)
                 self._cards[row.rule_id] = card
                 self.rules_layout.insertWidget(index, card)
@@ -1134,6 +1230,24 @@ class MainWindow(QMainWindow):
         QMessageBox.information(
             self, tr("mw.import_schedule"), tr("import.done", count=plan.count)
         )
+
+    def _delete_rule(self, rule_id: int) -> None:
+        """Delete a rule, after asking: this is the one action with no undo."""
+        rule = next((r for r in self.service.db.list_rules() if r.id == rule_id), None)
+        if rule is None:
+            return
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Question)
+        box.setText(tr("card.delete_confirm", target=rule.target or rule.name))
+        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+        box.setDefaultButton(QMessageBox.No)
+        box.button(QMessageBox.Yes).setText(tr("dlg.delete"))
+        box.button(QMessageBox.No).setText(tr("dlg.cancel"))
+        if box.exec() != QMessageBox.Yes:
+            return
+        self.service.delete_rule(rule_id)
+        self.statusBar().showMessage(tr("card.deleted"), 4000)
+        self.refresh()
 
     def _toggle_rule(self, rule_id: int, enable: bool) -> None:
         self.service.set_rule_enabled(rule_id, enable)

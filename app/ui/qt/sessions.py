@@ -81,6 +81,7 @@ class SessionRowWidget(QFrame):
         self._paused = False
         self._waiting = False
         self._edited = False
+        self._not_started = False
 
     def set_row(self, row: viewmodel.SessionRow) -> None:
         self._session_id = row.session_id
@@ -95,11 +96,13 @@ class SessionRowWidget(QFrame):
         self._paused = bool(row.paused)
         self._waiting = bool(row.waiting)
         self._edited = bool(row.edited)
+        self._not_started = bool(row.not_started)
         self.edited_chip.setVisible(self._edited)
         self.edited_chip.setToolTip(tr("study.edited_hint"))
-        self.state_chip.setVisible(row.active)
-        if row.active:
+        self.state_chip.setVisible(row.active or self._not_started)
+        if row.active or self._not_started:
             self.state_chip.setText(self._chip_text())
+        self.state_chip.set_role("muted" if self._not_started else "ok")
 
     def retranslate(self) -> None:
         """The words this row owns, re-read after a language switch.
@@ -119,6 +122,8 @@ class SessionRowWidget(QFrame):
             self.state_chip.setText(self._chip_text())
 
     def _chip_text(self) -> str:
+        if self._not_started:
+            return tr("study.not_started_short")
         if self._waiting:
             return tr("study.waiting_short")
         if self._paused:
@@ -304,7 +309,7 @@ class SessionsPage(QWidget):
 
         self.panels: dict[str, Panel] = {}
         self.rows: dict[str, list[SessionRowWidget]] = {}
-        for key in ("today", "upcoming", "past"):
+        for key in ("today", "missed", "upcoming", "past"):
             panel = Panel(tr(f"study.group_{key}"))
             self.panels[key] = panel
             self.rows[key] = []
@@ -376,6 +381,7 @@ class SessionsPage(QWidget):
         view = viewmodel.sessions_view(snapshot, now)
         self.count_label.setText(view.count_label)
         self._rows_for("today", view.today)
+        self._rows_for("missed", view.missed)
         self._rows_for("upcoming", view.upcoming)
         self._rows_for("past", view.past)
         self._paint_ring(snapshot)

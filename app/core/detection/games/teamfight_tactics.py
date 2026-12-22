@@ -45,12 +45,38 @@ from app.core.detection.games.league_of_legends import (
     GAME_EXE_PREFIXES,
     matches,
 )
-from app.core.detection.games.signals import ClientPhaseReader, GameLogWatcher, LiveClientApi
+from app.core.detection.games.signals import (
+    ClientPhaseReader,
+    GameLogWatcher,
+    LiveClientApi,
+    running_process_paths,
+)
 
 log = logging.getLogger(__name__)
 
 #: Live-API `gameData.gameMode` fragments that identify a TFT match.
 TFT_MODE_TOKENS = ("tft",)
+
+#: Install roots of TFT's own client (patch 18.6, 4 November 2026, moved TFT out
+#: of the League client onto its own app). A process whose image lives under one
+#: of these is TFT, whatever it is called. This is the primary test on purpose:
+#: an image name can be renamed, a product folder cannot.
+#:
+#: Verified: Riot's own 18.6 notes say TFT now has a dedicated client and that
+#: "the TFT client now comes to the foreground"; the folder layout
+#: `C:\Riot Games\Teamfight Tactics\Live\TFT\Binaries\Win64` comes from a
+#: troubleshooting guide published 2026-12-09
+#: (windowsdigitals.com/tft-application-hang-detected), not from Riot.
+TFT_INSTALL_FRAGMENTS = ("teamfight tactics",)
+
+#: UNCONFIRMED image name of the TFT client: `TFTClient-Win64-Shipping.exe`.
+#: Sources: the same 2026-12-09 guide, and the open-source tool
+#: github.com/matijuguera/riot-res-hider, which lists `TFTClient.exe` and
+#: `TFTClient-Win64-Shipping.exe` for the standalone client. No Riot document
+#: naming the executable was found. Used only as the secondary check, so a
+#: rename or a different regional layout cannot silence the detector.
+TFT_EXES = ("tftclient-win64-shipping.exe", "tftclient.exe")
+TFT_EXE_PREFIXES = ("tftclient",)
 
 
 class TftDetector(GameSessionDetector):
@@ -58,9 +84,10 @@ class TftDetector(GameSessionDetector):
 
     detector_id = "teamfight_tactics"
     display_name = "Teamfight Tactics"
-    # Same process family as League of Legends, routing sees both candidates
-    # and GameSessionGuard merges their verdicts fail-safe (see game_guard.py).
-    known_executables = CLIENT_EXES + GAME_EXES
+    # Same process family as League of Legends, plus TFT's own client: routing
+    # sees every candidate and GameSessionGuard merges their verdicts fail-safe
+    # (see game_guard.py).
+    known_executables = CLIENT_EXES + GAME_EXES + TFT_EXES
 
     def __init__(
         self,
@@ -72,6 +99,7 @@ class TftDetector(GameSessionDetector):
         live_api_enabled: bool = True,
         log_scan_enabled: bool = True,
         clock=time.monotonic,
+        path_provider=None,
     ) -> None:
         self.live_api = live_api
         self.log_watcher = log_watcher
@@ -80,6 +108,10 @@ class TftDetector(GameSessionDetector):
         self.live_api_enabled = bool(live_api_enabled)
         self.log_scan_enabled = bool(log_scan_enabled)
         self._clock = clock
+        # Where full image paths come from. None means "no path evidence", which
+        # is what tests and non-Windows hosts want; the real runtime wires
+        # `running_process_paths` in the loader.
+        self.path_provider = path_provider
         self._last_game_seen: float | None = None
         self.last_verdict: SessionVerdict | None = None
 
@@ -94,6 +126,16 @@ class TftDetector(GameSessionDetector):
         game_running = any(matches(e, GAME_EXES, GAME_EXE_PREFIXES) for e in exes)
         client_running = any(matches(e, CLIENT_EXES, CLIENT_EXE_PREFIXES) for e in exes)
         now = self._clock()
+
+        # TFT's own client first: it is a separate product with its own process,
+        # so a match there can be enforced without touching League.
+        tft_process = self._tft_process(snapshot, exes)
+        if tft_process is not None:
+            self._last_game_seen = now
+            return SessionVerdict(
+                in_session=True, confidence=1.0,
+                detail=f"TFT client running ({tft_process})",
+            )
 
         if game_running:
             self._last_game_seen = now
@@ -140,6 +182,29 @@ class TftDetector(GameSessionDetector):
             in_session=False, confidence=1.0,
             detail=f"client only: no match process for over {self.settle_seconds:.0f}s",
         )
+
+    def _tft_process(self, snapshot: SessionProbe, exes: set[str]) -> str | None:
+        """The running TFT client as "name (path)", or None.
+
+        Path first, name second: the path is what a rename cannot fake, and the
+        name is only there so the detector still fires on a machine where the
+        path cannot be read (AccessDenied, a locked-down process table).
+        """
+        paths = set(snapshot.running_paths or ())
+        if not paths and self.path_provider is not None:
+            found = self._safe(self.path_provider)
+            paths = set(found or ())
+        for path in paths:
+            normalised = path.replace("/", "\\").lower()
+            if not normalised.endswith(".exe"):
+                continue
+            if any(fragment in normalised for fragment in TFT_INSTALL_FRAGMENTS):
+                name = normalised.rsplit("\\", 1)[-1]
+                return f"{name} at {path}"
+        for exe in sorted(exes):
+            if exe in TFT_EXES or any(exe.startswith(p) for p in TFT_EXE_PREFIXES):
+                return exe
+        return None
 
     # ---------------------------------------------------------------- evidence
     def _settled(self, now: float) -> tuple[bool, float]:

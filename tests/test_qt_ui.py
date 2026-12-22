@@ -176,7 +176,7 @@ def test_disable_and_enable_a_rule_from_the_card(window, service):
     window._toggle_rule(rule_id, False)
     assert service.db.get_rule(rule_id).enabled is False
     window.refresh()
-    assert window.cards[rule_id].toggle_button.text() == "Enable"  # card follows the db
+    assert window.cards[rule_id].toggle_action.text() == "Enable"  # card follows the db
     window._toggle_rule(rule_id, True)
     assert service.db.get_rule(rule_id).enabled is True
 
@@ -431,6 +431,7 @@ def test_render_screenshots_produces_real_pngs(qapp, tmp_path, service):
             "tour.png", "tour-ar.png",
             "rule_editor.png", "rule_editor-ar.png",
             "settings.png", "settings-ar.png",
+            "tray_popup.png", "tray_popup-ar.png",
             "extension_help.png", "extension_help-ar.png"}
     # The session editor is rendered only when the profile has a sitting to
     # put in it; everything else is unconditional.
@@ -444,9 +445,9 @@ def test_render_screenshots_produces_real_pngs(qapp, tmp_path, service):
 
 def test_render_screenshots_creates_demo_data_when_asked(qapp, tmp_path):
     written = render_screenshots(tmp_path)  # no service: uses the demo
-    # 14 core screens, plus the session editor pair when the demo profile has
+    # 16 core screens, plus the session editor pair when the demo profile has
     # a sitting to put in it (it does now: the demo carries a study plan).
-    assert len(written) in (14, 16)
+    assert len(written) in (16, 18)
     assert all(path.exists() for path in written)
 
 
@@ -806,8 +807,10 @@ def test_rule_rows_and_cards_follow_the_language(english, window, service):
     cards = list(window.cards.values())
     assert cards, "the demo data has rules"
     card = cards[0]
-    assert card.edit_button.text() == "تعديل"
-    assert card.toggle_button.text() in {"تعطيل", "تفعيل"}
+    # One overflow menu per row: the actions live in it, still translated.
+    assert card.edit_action.text() == "تعديل"
+    assert card.toggle_action.text() in {"تعطيل", "تفعيل"}
+    assert card.delete_action.text() == "حذف القاعدة"
 
 
 def test_rule_card_toggle_uses_state_not_the_button_label(english, qapp):
@@ -832,12 +835,64 @@ def test_rule_card_toggle_uses_state_not_the_button_label(english, qapp):
     for language, disable_label in (("en", "Disable"), ("ar", "تعطيل")):
         language_manager().apply(language)
         card = RuleCard(row)
-        assert card.toggle_button.text() == disable_label
+        assert card.toggle_action.text() == disable_label
         seen: list[tuple[int, bool]] = []
         card.toggle_requested.connect(lambda rid, enable: seen.append((rid, enable)))
-        card.toggle_button.click()
+        card.toggle_action.trigger()
         assert seen == [(1, False)]           # enabled rule -> "disable it"
         language_manager().apply("en")
+
+
+def test_the_wheel_never_changes_a_setting(qapp):
+    """Scrolling a form must scroll the form, not edit a setting.
+
+    Qt hands the wheel to a focused spin box or combo box and the control steps
+    its value, so a hand scrolling a long settings page could change a number
+    without touching it. Every number field goes through `plain_field` and every
+    combo is `ComboBox`, which is where the guard is installed.
+    """
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QScrollArea, QSpinBox, QVBoxLayout, QWidget
+
+    from app.ui.qt.widgets import ComboBox, plain_field
+
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    content = QWidget()
+    content.setMinimumHeight(900)
+    box = QVBoxLayout(content)
+    spin = plain_field(QSpinBox())
+    spin.setRange(0, 1000)
+    spin.setValue(10)
+    combo = ComboBox()
+    combo.addItems(["a", "b", "c"])
+    box.addWidget(spin)
+    box.addWidget(combo)
+    box.addStretch(1)
+    area.setWidget(content)
+    area.resize(320, 120)
+    area.show()
+    qapp.processEvents()
+
+    def wheel(widget):
+        widget.setFocus()
+        qapp.processEvents()
+        event = QWheelEvent(
+            QPointF(5, 5), widget.mapToGlobal(QPoint(5, 5)), QPoint(0, 0),
+            QPoint(0, -120), Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase, False,
+        )
+        qapp.sendEvent(widget, event)
+        qapp.processEvents()
+
+    wheel(spin)
+    assert spin.value() == 10, "the wheel changed a number field"
+    wheel(combo)
+    assert combo.currentIndex() == 0, "the wheel changed a choice"
+    # ...and the page scrolled instead, which is what the hand asked for.
+    assert area.verticalScrollBar().value() > 0
+    area.close()
 
 
 def test_settings_dialog_language_combo_switches_live(english, qapp, service):
@@ -1234,7 +1289,11 @@ def test_both_themes_render_every_screen(qapp, tmp_path):
             # test_the_session_editor_is_never_rendered_narrower_than_its_chips,
             # because a raw pixel count is not the property we care about and it
             # moves with the platform's fonts.
-            assert image.width() > 400 and image.height() > 300, path
+            if path.name.startswith("tray_popup"):
+                # The tray panel is a 304px-wide glance by design, not a page.
+                assert image.width() > 240 and image.height() > 240, path
+            else:
+                assert image.width() > 400 and image.height() > 300, path
             # A blank render is one flat colour, so count pixels that differ
             # from the screen's own background rather than shades: the shade
             # count depends on the font and the platform (the light reports

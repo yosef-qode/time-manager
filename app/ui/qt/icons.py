@@ -11,9 +11,12 @@ import base64
 import binascii
 import hashlib
 import logging
+import queue
+import threading
+import urllib.request
 from pathlib import Path
 
-from PySide6.QtCore import QFileInfo, QRectF, Qt
+from PySide6.QtCore import QFileInfo, QPointF, QRectF, Qt
 from PySide6.QtGui import (QBrush, QColor, QFont, QIcon, QPainter, QPen,
                            QPixmap)
 from PySide6.QtWidgets import QFileIconProvider
@@ -22,6 +25,106 @@ from app.config.settings import profile_dir
 from app.ui.qt.theme import TRAY_ICON_COLORS
 
 log = logging.getLogger(__name__)
+
+
+def nav_pixmap(kind: str, color: str, size: int = 18) -> QPixmap:
+    """One sidebar glyph, drawn in `color`.
+
+    Drawn rather than shipped as assets: a nav icon has to be the sidebar's
+    own colour in every theme (dim when the page is closed, white on the blue
+    pill when it is open), and a bitmap would have to be recoloured anyway.
+    """
+    pix = QPixmap(size, size)
+    pix.fill(Qt.transparent)
+    painter = QPainter(pix)
+    painter.setRenderHint(QPainter.Antialiasing, True)
+    ink = QColor(color)
+    pen = QPen(ink, max(1.4, size * 0.09))
+    pen.setCapStyle(Qt.RoundCap)
+    pen.setJoinStyle(Qt.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(Qt.NoBrush)
+    s = float(size)
+
+    if kind == "dashboard":
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QBrush(ink))
+        gap = s * 0.14
+        cell = (s - 2 * s * 0.16 - gap) / 2
+        for row in range(2):
+            for column in range(2):
+                painter.drawRoundedRect(
+                    QRectF(s * 0.16 + column * (cell + gap),
+                           s * 0.16 + row * (cell + gap), cell, cell),
+                    cell * 0.32, cell * 0.32,
+                )
+    elif kind == "sessions":            # a clock face
+        radius = s * 0.34
+        painter.drawEllipse(QRectF(s / 2 - radius, s / 2 - radius,
+                                   radius * 2, radius * 2))
+        painter.drawLine(QPointF(s / 2, s / 2), QPointF(s / 2, s / 2 - radius * 0.55))
+        painter.drawLine(QPointF(s / 2, s / 2),
+                         QPointF(s / 2 + radius * 0.45, s / 2 + radius * 0.18))
+    elif kind == "reports":             # three bars
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QBrush(ink))
+        width = s * 0.15
+        base = s * 0.84
+        for index, height in enumerate((0.34, 0.58, 0.44)):
+            painter.drawRoundedRect(
+                QRectF(s * 0.16 + index * (width + s * 0.15), base - s * height,
+                       width, s * height), width * 0.4, width * 0.4)
+    elif kind == "rules":               # a list: bullets and lines
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QBrush(ink))
+        for index in range(3):
+            painter.drawEllipse(QPointF(s * 0.2, s * (0.26 + index * 0.24)),
+                                s * 0.06, s * 0.06)
+        painter.setPen(pen)
+        for index in range(3):
+            y = s * (0.26 + index * 0.24)
+            painter.drawLine(QPointF(s * 0.38, y), QPointF(s * 0.84, y))
+    elif kind == "settings":            # two sliders
+        for index, knob in enumerate((0.34, 0.62)):
+            y = s * (0.3 + index * 0.4)
+            painter.drawLine(QPointF(s * 0.14, y), QPointF(s * 0.86, y))
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QBrush(ink))
+            painter.drawEllipse(QPointF(s * knob, y), s * 0.11, s * 0.11)
+            painter.setPen(pen)
+            painter.setBrush(Qt.NoBrush)
+    elif kind == "guide":               # a question mark in a ring
+        radius = s * 0.36
+        painter.drawEllipse(QRectF(s / 2 - radius, s / 2 - radius,
+                                   radius * 2, radius * 2))
+        painter.drawArc(QRectF(s * 0.34, s * 0.28, s * 0.32, s * 0.3),
+                        30 * 16, 250 * 16)
+        painter.drawLine(QPointF(s / 2, s * 0.52), QPointF(s / 2, s * 0.62))
+        painter.drawPoint(QPointF(s / 2, s * 0.72))
+    elif kind == "theme":               # a half-filled disc
+        painter.drawEllipse(QRectF(s * 0.15, s * 0.15, s * 0.7, s * 0.7))
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QBrush(ink))
+        painter.drawPie(QRectF(s * 0.15, s * 0.15, s * 0.7, s * 0.7),
+                        90 * 16, 180 * 16)
+    elif kind == "language":            # a globe
+        radius = s * 0.36
+        painter.drawEllipse(QRectF(s / 2 - radius, s / 2 - radius,
+                                   radius * 2, radius * 2))
+        painter.drawEllipse(QRectF(s * 0.37, s * 0.14, s * 0.26, s * 0.72))
+        painter.drawLine(QPointF(s * 0.14, s / 2), QPointF(s * 0.86, s / 2))
+    painter.end()
+    return pix
+
+
+def nav_icon(kind: str, off: str, on: str, size: int = 18) -> QIcon:
+    """A sidebar icon: dim when its page is closed, white on the blue pill."""
+    icon = QIcon()
+    icon.addPixmap(nav_pixmap(kind, off, size), QIcon.Normal, QIcon.Off)
+    icon.addPixmap(nav_pixmap(kind, off, size), QIcon.Active, QIcon.Off)
+    for mode in (QIcon.Normal, QIcon.Active, QIcon.Selected):
+        icon.addPixmap(nav_pixmap(kind, on, size), mode, QIcon.On)
+    return icon
 
 
 def app_icon(size: int = 128, role: str = "ok", badge: str = "") -> QIcon:
@@ -129,6 +232,15 @@ class IconCache:
             return None
         return self._store(key, pixmap)
 
+    def store_bytes(self, key: str, data: bytes) -> QPixmap | None:
+        """An image the app fetched itself (a site's own favicon)."""
+        if not data:
+            return None
+        pixmap = QPixmap()
+        if not pixmap.loadFromData(data):
+            return None
+        return self._store(key, pixmap)
+
     def store_executable(self, key: str, executable_path: str) -> QPixmap | None:
         """The executable's own icon, as Windows draws it."""
         if not executable_path:
@@ -144,6 +256,42 @@ class IconCache:
         if icon.isNull():
             return None
         return self._store(key, icon.pixmap(64, 64))
+
+
+def resolve_executable(target: str, running: dict[str, str] | None = None) -> str:
+    """The full path of a rule's target, or "" when it cannot be resolved.
+
+    A rule may already hold a full path (picked with Browse); otherwise the
+    running process table answers. Nothing is guessed: an executable that is
+    neither on disk at the given path nor running has no path, and the caller
+    keeps the letter fallback.
+    """
+    text = (target or "").strip().strip('"')
+    if not text:
+        return ""
+    candidate = Path(text)
+    if candidate.is_file():
+        return str(candidate)
+    name = text.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if not name:
+        return ""
+    for exe_name, path in (running or {}).items():
+        if exe_name == name and path:
+            return path
+    return ""
+
+
+def executable_icon_key(path: str, target: str = "") -> str:
+    """The cache key for an executable's icon: its path, not its name.
+
+    Two builds can share an image name (a PBE client, a portable copy, two
+    versions of the same app) and each has its own icon, so the path is what
+    the cache is keyed on. A target with no resolvable path falls back to its
+    name, which at least keeps one entry per rule.
+    """
+    if path:
+        return f"exe:{path.replace(chr(92), '/').lower()}"
+    return f"exe:{(target or '').lower()}"
 
 
 def running_executable_paths() -> dict[str, str]:
@@ -163,3 +311,86 @@ def running_executable_paths() -> dict[str, str]:
         name = path.replace("\\", "/").rsplit("/", 1)[-1].lower()
         out.setdefault(name, path)
     return out
+
+
+class FaviconFetcher:
+    """Fetch a site's own `/favicon.ico`, off the UI thread, and cache it.
+
+    Privacy is the point of doing this here rather than through a favicon
+    service: the only request is to the domain being limited. No list of the
+    sites someone watches ever leaves the machine, and nothing is fetched for a
+    target that already has an icon.
+
+    Two worker threads, a bounded read, a short timeout, and results handed
+    back through `poll()` on the UI thread: no caller ever waits on the network.
+    """
+
+    MAX_BYTES = 256 * 1024
+    TIMEOUT = 6.0
+    USER_AGENT = "TimeManager/1.7 (favicon; local only)"
+
+    def __init__(self, cache: IconCache) -> None:
+        self.cache = cache
+        self._queue: "queue.Queue[tuple[str, str]]" = queue.Queue()
+        self._results: "queue.Queue[tuple[str, bytes]]" = queue.Queue()
+        self._inflight: set[str] = set()
+        self._seen: set[str] = set()
+        self._lock = threading.Lock()
+        self._threads = [
+            threading.Thread(target=self._work, name=f"favicon-{index}", daemon=True)
+            for index in range(2)
+        ]
+        for thread in self._threads:
+            thread.start()
+
+    # ------------------------------------------------------------------ api
+    def request(self, key: str, domain: str) -> None:
+        """Ask for one site's icon, at most once per run per target."""
+        domain = (domain or "").strip().lower()
+        if not domain or "." not in domain:
+            return
+        if self.cache.get(key) is not None:
+            return
+        with self._lock:
+            if key in self._inflight or key in self._seen:
+                return
+            self._seen.add(key)
+            self._inflight.add(key)
+        self._queue.put((key, domain))
+
+    def busy(self) -> bool:
+        with self._lock:
+            return bool(self._inflight)
+
+    def poll(self) -> list[tuple[str, QPixmap]]:
+        """Icons that arrived since the last call, ready to paint."""
+        out: list[tuple[str, QPixmap]] = []
+        while True:
+            try:
+                key, data = self._results.get_nowait()
+            except queue.Empty:
+                return out
+            pixmap = self.cache.store_bytes(key, data)
+            if pixmap is not None:
+                out.append((key, pixmap))
+
+    # -------------------------------------------------------------- workers
+    def _work(self) -> None:
+        while True:
+            key, domain = self._queue.get()
+            data = b""
+            try:
+                data = self._download(domain)
+            except Exception:  # noqa: BLE001 - offline is a normal state
+                log.debug("No favicon from %s.", domain, exc_info=True)
+            with self._lock:
+                self._inflight.discard(key)
+            if data:
+                self._results.put((key, data))
+
+    def _download(self, domain: str) -> bytes:
+        request = urllib.request.Request(
+            f"https://{domain}/favicon.ico", headers={"User-Agent": self.USER_AGENT}
+        )
+        with urllib.request.urlopen(request, timeout=self.TIMEOUT) as response:
+            return response.read(self.MAX_BYTES)

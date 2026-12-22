@@ -731,6 +731,10 @@ class SessionRow:
     #: Where the time went, worded as an estimate. Empty when nothing is
     #: recorded yet: an unrecorded sitting is not a zero.
     focus_label: str = ""
+    #: Its window has passed and nothing was ever recorded for it, so it never
+    #: ran. It is shown as "not started", never under Finished: a sitting that
+    #: did not happen is not a sitting that was done.
+    not_started: bool = False
 
 
 @dataclass(frozen=True)
@@ -738,6 +742,8 @@ class SessionsView:
     """The screen's content: today first, then what is coming, then history."""
 
     today: tuple[SessionRow, ...] = ()
+    #: Today's sittings whose time has passed without ever starting.
+    missed: tuple[SessionRow, ...] = ()
     upcoming: tuple[SessionRow, ...] = ()
     past: tuple[SessionRow, ...] = ()
     banner: str = ""
@@ -746,7 +752,7 @@ class SessionsView:
 
     @property
     def empty(self) -> bool:
-        return not (self.today or self.upcoming or self.past)
+        return not (self.today or self.missed or self.upcoming or self.past)
 
 
 def session_day_label(day: str) -> str:
@@ -773,6 +779,7 @@ def sessions_view(snapshot, now: datetime | None = None) -> SessionsView:
     active_id = active.get("id") if isinstance(active, dict) else None
 
     today: list[SessionRow] = []
+    missed: list[SessionRow] = []
     upcoming: list[SessionRow] = []
     past: list[SessionRow] = []
     for item in raw:
@@ -799,13 +806,19 @@ def sessions_view(snapshot, now: datetime | None = None) -> SessionsView:
             focus_label=focus_label(totals_by_key.get(session_key(item))),
         )
         if day < today_key:
-            past.append(row)
+            # An older sitting that never ran keeps its place in history but
+            # says so: "not started", never a finished sitting that did nothing.
+            past.append(replace(row, not_started=True) if not row.focus_label else row)
         elif day == today_key:
             started_minutes = _minutes(start)
             end_minutes = started_minutes + duration // 60
             now_minutes = now.hour * 60 + now.minute
             if row.active or end_minutes > now_minutes:
                 today.append(row)
+            elif not row.focus_label:
+                # Its window is over and nothing was ever recorded for it: it
+                # never started. Under Finished it read as if it had run.
+                missed.append(row := replace(row, not_started=True))
             else:
                 past.append(row)
         else:
@@ -823,6 +836,7 @@ def sessions_view(snapshot, now: datetime | None = None) -> SessionsView:
     past.reverse()  # most recent first: history reads backwards
     view = SessionsView(
         today=tuple(today),
+        missed=tuple(missed),
         upcoming=tuple(upcoming),
         past=tuple(past),
         count_label=tr("study.count", count=len(raw)),

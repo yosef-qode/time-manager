@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 from app.i18n import tr
 from app.ui import viewmodel
 from app.ui.qt.icons import app_icon
+from app.ui.qt.tray_popup import TrayPopup
 from app.ui.qt.language import apply_language_for, language_choices, language_manager
 
 log = logging.getLogger(__name__)
@@ -33,6 +34,12 @@ class TrayController:
         self.menu = QMenu()
         self._build_menu()
         self.icon.setContextMenu(self.menu)
+        # A click on the icon drops the panel; the right click keeps the menu.
+        self.popup = TrayPopup()
+        self.popup.open_requested.connect(self.show_window)
+        provider = getattr(window, "icon_for_rule", None)
+        if callable(provider):
+            self.popup.set_icon_provider(provider)
         self.icon.activated.connect(self._activated)
         language_manager().changed.connect(self._on_language_changed)
         if self.available:
@@ -89,8 +96,24 @@ class TrayController:
 
     # ------------------------------------------------------------------ slots
     def _activated(self, reason) -> None:
-        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+        if reason == QSystemTrayIcon.Trigger:
+            self.show_popup()
+        elif reason == QSystemTrayIcon.DoubleClick:
             self.show_window()
+
+    def show_popup(self) -> None:
+        """Today's usage beside the icon, where the click happened."""
+        self.popup.set_snapshot(self.service.snapshot())
+        self.popup.adjustSize()
+        geometry = self.icon.geometry()
+        if geometry.isValid() and not geometry.isNull():
+            self.popup.move(geometry.center())
+        else:
+            from PySide6.QtGui import QCursor
+
+            self.popup.move(QCursor.pos())
+        self.popup.show()
+        self.popup.raise_()
 
     def show_window(self) -> None:
         self.window.showNormal()
@@ -127,6 +150,7 @@ class TrayController:
         self.language_menu.setTitle(tr("tray.language"))
         self.quit_action.setText(tr("tray.quit"))
         self._sync_language_checks()
+        self.popup.retranslate_ui()
         self.update_status(self.service.snapshot())
 
     def _sync_language_checks(self) -> None:

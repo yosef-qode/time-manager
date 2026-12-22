@@ -125,7 +125,7 @@ class SettingsDialog(QDialog):
         # How a sitting deals with an app outside its allow-list. Two explicit
         # choices, Strict close first: it is the default for every profile,
         # including one stored before the choice existed.
-        self.study_mode = QComboBox()
+        self.study_mode = ComboBox()
         self.study_mode.addItem("", "strict_close")
         self.study_mode.addItem("", "overlay")
         current_mode = getattr(service, "study_mode", lambda: None)()

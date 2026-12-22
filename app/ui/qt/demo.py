@@ -84,6 +84,14 @@ def demo_db(path: str | Path) -> Path:
     # both from these rows).
     from app.core.study.models import StudySchedule, StudySession
 
+    # A sitting whose window has already passed with nothing recorded for it:
+    # the screen must show it as "not started", not under Finished as if it had
+    # run. The demo carries one so a screenshot can prove it.
+    db.add_study_session(StudySession(
+        date=day, start_time="09:00", duration_seconds=30 * 60,
+        subject="منطق", name="منطق · صفحة 20 لصفحة 30", pdf_path="المنطق.pdf",
+        allowed_apps=("timemanagertray.exe",), counted_apps=("timemanagertray.exe",),
+    ))
     db.add_study_session(StudySession(
         date=day, start_time="16:00", duration_seconds=60 * 60,
         subject="منطق", name="منطق · صفحة 41 لصفحة 62", pdf_path="المنطق.pdf",
