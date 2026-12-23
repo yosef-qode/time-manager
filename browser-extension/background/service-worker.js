@@ -76,8 +76,10 @@ function log(...args) {
 // page and the badge show these instead, so a wrong token never reads as
 // "agent not reachable".
 const AGENT_ERROR_TEXT = {
-  AUTH_FAILED: "The agent rejected the pairing token. Copy the current token " +
-    "from Time Manager (Settings, Browser extension) and paste it here.",
+  AUTH_FAILED: "The agent answered and rejected the pairing token. Copy the " +
+    "current token from Time Manager (Settings, Browser extension) and paste it " +
+    "here. If the token is current, check the port too: a Time Manager on a " +
+    "different port than the one above has a different token.",
   BAD_MESSAGE: "The agent could not read a message from this extension. " +
     "Reconnecting usually fixes it.",
   RATE_LIMITED: "The agent is throttling this browser; it reconnects on its own.",

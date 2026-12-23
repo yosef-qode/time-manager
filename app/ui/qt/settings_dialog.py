@@ -229,6 +229,15 @@ class SettingsPage(QWidget):
         self.port = plain_field(QSpinBox())
         self.port.setRange(1024, 65535)
         self.port.setValue(int(self._setting("ipc_port", 17846) or 17846))
+        # The field used to be a promise the page did not keep: it showed one
+        # number while the agent listened on another, and he paired the
+        # extension with the wrong one. It now applies as he changes it, so
+        # the field and the line under it always agree.
+        self._port_timer = QTimer(self)
+        self._port_timer.setSingleShot(True)
+        self._port_timer.setInterval(400)
+        self._port_timer.timeout.connect(self._apply_port)
+        self.port.valueChanged.connect(lambda _value: self._port_timer.start())
         self._port_label = QLabel()
         browser_layout.addRow(self._port_label, self.port)
 
@@ -684,10 +693,49 @@ class SettingsPage(QWidget):
         assert self.service.db is not None
         self.service.db.set_setting(key, value)
 
+    def _apply_port(self) -> tuple[bool, str]:
+        """Move the browser link to the port in the field. Says what happened.
+
+        Live, not on Save: the whole complaint was a field that showed a number
+        the agent was not using. Returns (moved, note) so Save can repeat the
+        same words when it runs the rest of the form.
+        """
+        self._port_timer.stop()
+        port = int(self.port.value())
+        moved, why = self.service.set_ipc_port(port)
+        if moved:
+            self._refresh_link_state()
+            return True, ""
+        key = {
+            "busy": "set.port_busy",
+            "range": "set.port_range",
+            "not_running": "set.port_no_agent",
+            "link_down": "set.port_link_down",
+        }.get(why, "set.port_bind_failed")
+        note = tr(key, port=port)
+        detail = str(getattr(self.service, "_ipc_last_reason", "") or "")
+        self.link_state.setToolTip(detail)
+        live = self.service.ipc_listening_port()
+        if live:
+            # Put the field back on the port that is really in use: leaving a
+            # number there that nothing listens on is the bug being fixed.
+            self.port.blockSignals(True)
+            self.port.setValue(live)
+            self.port.blockSignals(False)
+        self.link_state.setText(note)
+        return False, note
+
     def _refresh_link_state(self) -> None:
         """Say whether anything is listening, and on which port."""
         live = self.service.ipc_listening_port()
         if live:
+            # One rule, no exceptions: the control shows the port the agent is
+            # really on. If they ever drifted apart, the field follows the
+            # server, never the other way round.
+            if int(self.port.value()) != live:
+                self.port.blockSignals(True)
+                self.port.setValue(live)
+                self.port.blockSignals(False)
             self.link_state.setText(tr("set.port_listening", port=live))
             return
         self.link_state.setText(tr(
@@ -939,27 +987,7 @@ class SettingsPage(QWidget):
         settings.notifications_enabled = self.notifications.isChecked()
         # The port is a live setting: move the listener now, and if the new
         # port cannot be opened, say so and show the one still in use.
-        port = int(self.port.value())
-        moved, why = self.service.set_ipc_port(port)
-        port_note = ""
-        if not moved:
-            key = {
-                "busy": "set.port_busy",
-                "range": "set.port_range",
-                "not_running": "set.port_no_agent",
-                "link_down": "set.port_link_down",
-            }.get(why, "set.port_bind_failed")
-            port_note = tr(key, port=port)
-            detail = str(getattr(self.service, "_ipc_last_reason", "") or "")
-            self.link_state.setToolTip(detail)
-            live = self.service.ipc_listening_port()
-            if live:
-                self.port.setValue(live)
-            # Right under the port field, where he is looking, not only in the
-            # dialog's message line at the bottom.
-            self.link_state.setText(port_note)
-        else:
-            self._refresh_link_state()
+        moved, port_note = self._apply_port()
 
         # Autostart is a Windows registry entry; report what actually happened.
         startup_note = ""

@@ -1,0 +1,90 @@
+"""The port field and the live port must never disagree.
+
+He set 17828, the page said "listening on 127.0.0.1:61950", he paired the
+extension with 17828 and got a token rejection. The field was only applied on
+Save, so it showed a number the agent was not using.
+"""
+
+import os
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+@pytest.fixture()
+def page(qapp, tmp_path):
+    from app.core.clock import FakeClock
+    from app.service import AgentService
+    from app.testing.fakes import FakeProcessController
+    from app.ui.qt.settings_dialog import SettingsPage
+
+    service = AgentService(tmp_path / "tm.db", clock=FakeClock(),
+                           source=FakeProcessController(None), bind_ipc=False)
+    service.start_background()
+    widget = SettingsPage(service)
+    yield widget
+    widget.close()
+    service.stop()
+
+
+def test_changing_the_field_moves_the_listener_without_save(page, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    moved = []
+
+    def fake_set_port(port):
+        moved.append(port)
+        return True, ""
+
+    monkeypatch.setattr(page.service, "set_ipc_port", fake_set_port)
+    page.port.setValue(18200)
+    assert page._port_timer.isActive() is True
+    page._port_timer.timeout.emit()          # what the 400 ms debounce does
+    QApplication.processEvents()
+    assert moved == [18200]
+    assert "18200" in page.link_state.text() or page.link_state.text() != ""
+
+
+def test_a_port_that_cannot_be_opened_puts_the_field_back(page, monkeypatch):
+    def refuse(port):
+        return False, "busy"
+
+    monkeypatch.setattr(page.service, "set_ipc_port", refuse)
+    monkeypatch.setattr(page.service, "ipc_listening_port", lambda: 17846)
+    page.port.setValue(18200)
+    page._port_timer.timeout.emit()
+    assert page.port.value() == 17846, "the field kept a port nothing listens on"
+    assert page.link_state.text() != ""
+
+
+def test_the_field_follows_the_live_port_never_the_other_way(page, monkeypatch):
+    """One rule: the control shows what the agent is on, at all times."""
+    monkeypatch.setattr(page.service, "ipc_listening_port", lambda: 61950)
+    page.port.blockSignals(True)
+    page.port.setValue(17828)
+    page.port.blockSignals(False)
+    page.refresh_link_state()
+    assert page.port.value() == 61950
+    assert "61950" in page.link_state.text()
+
+
+def test_the_pairing_block_carries_the_live_port(page, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    monkeypatch.setattr(page.service, "ipc_listening_port", lambda: 61950)
+    page.port.blockSignals(True)
+    page.port.setValue(17828)
+    page.port.blockSignals(False)
+    page._copy_pairing()
+    block = QApplication.clipboard().text()
+    assert "61950" in block
+    assert "17828" not in block
+
+
+def test_save_uses_the_same_port_step(page, monkeypatch):
+    calls = []
+    monkeypatch.setattr(page.service, "set_ipc_port",
+                        lambda port: calls.append(port) or (True, ""))
+    page.save_button.click()
+    assert calls, "Save did not go through the same port step"
