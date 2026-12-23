@@ -39,10 +39,13 @@ def window(qapp, tmp_path):
 
 
 def _staged(root, version, exe="TimeManagerTray.exe"):
+    """A staged build: the exe *and* the PyInstaller payload it needs to boot."""
     folder = root / version
     folder.mkdir(parents=True)
     if exe:
         (folder / exe).write_bytes(b"stub")
+        (folder / "_internal").mkdir()
+        (folder / "_internal" / "python311.dll").write_bytes(b"payload")
     return folder
 
 

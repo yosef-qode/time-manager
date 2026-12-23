@@ -25,6 +25,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import urllib.request
 import zipfile
 from dataclasses import dataclass
@@ -42,6 +43,10 @@ __all__ = [
     "parse_version",
     "stage",
     "staged_launch_target",
+    "PAYLOAD_DIR",
+    "discard_staged",
+    "holds_running_executable",
+    "is_bootable",
     "prune_staged",
     "updates_root",
 ]
@@ -210,9 +215,72 @@ def updates_root() -> Path:
     return Path(base) / "TimeManager" / "updates"
 
 
+#: PyInstaller's one-folder payload. An exe without this boots to a Windows
+#: dialog ("Failed to start embedded python interpreter!") before any of our
+#: code runs, so a folder missing it is not a build at all.
+PAYLOAD_DIR = "_internal"
+
+
 def _complete(folder: Path, exe_names: tuple[str, ...]) -> bool:
-    """A staged folder worth starting: it carries a real executable."""
-    return folder.is_dir() and any((folder / name).is_file() for name in exe_names)
+    """A staged folder we would trust to boot: exe *and* its payload.
+
+    The exe alone is not enough. That is how he got the bootloader dialog this
+    morning: a folder that carried an exe but no `_internal` was treated as a
+    finished build and handed the next launch.
+    """
+    if not folder.is_dir():
+        return False
+    if not any((folder / name).is_file() for name in exe_names):
+        return False
+    payload = folder / PAYLOAD_DIR
+    try:
+        return payload.is_dir() and any(payload.iterdir())
+    except OSError:
+        return False
+
+
+def is_bootable(folder: Path | None,
+                exe_names: tuple[str, ...] = ("TimeManagerTray.exe", "TimeManager.exe")) -> bool:
+    """Public check, used before any hand-off to a staged build."""
+    return folder is not None and _complete(Path(folder), exe_names)
+
+
+def holds_running_executable(folder: Path) -> bool:
+    """Is this the folder the process running this code lives in?"""
+    try:
+        exe = Path(sys.executable).resolve()
+        target = Path(folder).resolve()
+    except (OSError, RuntimeError):
+        return True          # cannot tell: refuse to delete
+    return exe.parent == target or target in exe.parents
+
+
+def _delete_folder(folder: Path) -> bool:
+    """Remove a folder so it can never be left half-deleted under its own name.
+
+    Rename first: a rename is atomic, so from the moment it succeeds nothing
+    looks at that path again. If the delete then dies, what is left is a
+    `.deleting` folder with no exe in the place a launch would look.
+    """
+    trash = folder.with_name(folder.name + ".deleting")
+    try:
+        if trash.exists():
+            shutil.rmtree(trash, ignore_errors=True)
+        folder.rename(trash)
+    except OSError:
+        return False
+    shutil.rmtree(trash, ignore_errors=True)
+    return True
+
+
+def discard_staged(folder: Path | None) -> bool:
+    """Throw away one staged folder, unless it is the one we are running from."""
+    if folder is None:
+        return False
+    folder = Path(folder)
+    if not folder.is_dir() or holds_running_executable(folder):
+        return False
+    return _delete_folder(folder)
 
 
 def staged_launch_target(
@@ -268,14 +336,20 @@ def prune_staged(root: Path | None = None, keep: str | None = None) -> list[str]
     root = Path(root) if root is not None else updates_root()
     if not root.is_dir():
         return []
-    folders = [child for child in root.iterdir() if child.is_dir()]
+    # A run that died mid-delete leaves these behind: they carry no exe in a
+    # path any launch looks at, so clearing them is always safe.
+    for leftover in root.glob("*.deleting"):
+        if leftover.is_dir():
+            shutil.rmtree(leftover, ignore_errors=True)
+    folders = [child for child in root.iterdir()
+               if child.is_dir() and not child.name.endswith(".deleting")]
     removed: list[str] = []
     if keep:
         for child in folders:
-            if child.name == str(keep):
+            if child.name == str(keep) or holds_running_executable(child):
                 continue
-            shutil.rmtree(child, ignore_errors=True)
-            removed.append(child.name)
+            if _delete_folder(child):
+                removed.append(child.name)
         return removed
     versions = [(parse_version(child.name), child) for child in folders]
     versions = [(parts, child) for parts, child in versions if parts is not None]
@@ -283,6 +357,8 @@ def prune_staged(root: Path | None = None, keep: str | None = None) -> list[str]
         return []
     versions.sort()
     for _parts, child in versions[:-1]:
-        shutil.rmtree(child, ignore_errors=True)
-        removed.append(child.name)
+        if holds_running_executable(child):
+            continue
+        if _delete_folder(child):
+            removed.append(child.name)
     return removed

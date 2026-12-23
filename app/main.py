@@ -292,6 +292,13 @@ def _start_staged_build_if_newer() -> bool:
     staged = update.staged_launch_target(__version__)
     if staged is None:
         return False
+    # Self-check before any hand-off: an exe without its payload boots to a
+    # Windows dialog and nothing else, so a folder like that is discarded and
+    # this copy keeps running instead.
+    if not update.is_bootable(staged):
+        log.warning("Staged build %s is incomplete; discarding it.", staged)
+        update.discard_staged(staged)
+        return False
     for name in ("TimeManagerTray.exe", "TimeManager.exe"):
         exe = staged / name
         if not exe.is_file():

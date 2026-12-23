@@ -1003,6 +1003,14 @@ class MainWindow(QMainWindow):
             self.update_label.setText(tr("update.failed"))
             self._update_state = "failed"
             return
+        if not update.is_bootable(staged):
+            # An exe with no payload is not a build: discard it and say so
+            # rather than starting a Windows bootloader dialog.
+            log.warning("Staged build %s is incomplete; discarding it.", staged)
+            update.discard_staged(staged)
+            self.update_label.setText(tr("update.failed"))
+            self._update_state = "failed"
+            return
         exe = next((staged / name for name in ("TimeManagerTray.exe", "TimeManager.exe")
                     if (staged / name).is_file()), None)
         if exe is None:

@@ -76,6 +76,8 @@ def test_the_restart_starts_the_new_exe_on_disk_and_quits(window, monkeypatch, t
     staged = tmp_path / "9.9.9"
     staged.mkdir()
     (staged / "TimeManagerTray.exe").write_bytes(b"stub")
+    (staged / "_internal").mkdir()
+    (staged / "_internal" / "python311.dll").write_bytes(b"payload")
     monkeypatch.setattr(update_mod, "staged_launch_target", lambda *a, **k: staged)
     _offer(window)
 
