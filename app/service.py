@@ -823,6 +823,38 @@ class AgentService:
         assert self.pause_ctl is not None
         self.pause_ctl.resume()
 
+    # ------------------------------------------------------------ study wipe
+    def study_plan_counts(self, today: str | None = None) -> dict[str, int]:
+        """Numbers for the confirmation: plans, sittings ahead, sittings behind."""
+        assert self.db is not None
+        return self.db.study_plan_counts(today)
+
+    def wipe_study_data(self) -> tuple[Path | None, dict[str, int]]:
+        """Back up, then delete every plan and sitting. Returns (backup, counts).
+
+        The backup comes first and its path goes back to the caller, because it
+        is the only way back: nothing else in the app can restore a plan. What
+        is deleted is the study plan itself; the library books, the page each
+        book was left on, usage history, rules and settings are untouched.
+        """
+        assert self.db is not None
+        backup = None
+        try:
+            backup = self.backup()
+        except Exception:  # noqa: BLE001 - a failed backup must stop the wipe
+            log.warning("Backup before wiping study data failed.", exc_info=True)
+            raise
+        removed = self.db.delete_all_study_data()
+        # The browser bridge holds the website rules it last pushed and the
+        # study state it computed; recompute now so nothing keeps showing a
+        # plan that no longer exists.
+        if self.bridge is not None:
+            try:
+                self.bridge.on_tick(None)
+            except Exception:  # noqa: BLE001 - a wipe must not fail on a push
+                log.warning("Rule push after wiping study data failed.", exc_info=True)
+        return backup, removed
+
     def backup(self) -> Path | None:
         """Snapshot the database, then the study documents beside it.
 

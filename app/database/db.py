@@ -853,6 +853,47 @@ class Database:
             if cur.rowcount == 0:
                 raise DatabaseError(f"No study session with id={session.id}.")
 
+    # ------------------------------------------------- study data, all of it
+    #: Everything a study plan is made of. Books (`study_file_paths`) and the
+    #: page each book was left on (`study_progress`) are NOT study-plan data:
+    #: he keeps his library and his place in it when the plans go.
+    STUDY_PLAN_TABLES = ("study_sessions", "study_schedules", "study_pauses",
+                         "study_activity", "study_exclusions")
+
+    def study_plan_counts(self, today: str | None = None) -> dict[str, int]:
+        """What a full wipe would take: plans, sittings ahead, sittings behind."""
+        day = today or local_day_str()
+        with self._lock:
+            plans = self.conn.execute(
+                "SELECT COUNT(*) FROM study_schedules").fetchone()[0]
+            ahead = self.conn.execute(
+                "SELECT COUNT(*) FROM study_sessions WHERE date > ?", (day,)).fetchone()[0]
+            behind = self.conn.execute(
+                "SELECT COUNT(*) FROM study_sessions WHERE date <= ?", (day,)).fetchone()[0]
+            recorded = self.conn.execute(
+                """SELECT COUNT(DISTINCT s.pdf_path) FROM study_sessions s
+                   JOIN study_progress p ON p.pdf_path = s.pdf_path
+                   WHERE s.date <= ?""", (day,)).fetchone()[0]
+        return {"plans": int(plans), "ahead": int(ahead), "behind": int(behind),
+                "recorded": int(recorded)}
+
+    def delete_all_study_data(self) -> dict[str, int]:
+        """Remove every plan and every sitting. Nothing outside study is touched.
+
+        Returns what went, counted per table, so the caller can say it in
+        numbers instead of "done".
+        """
+        removed: dict[str, int] = {}
+        with self._lock:
+            for table in self.STUDY_PLAN_TABLES:
+                try:
+                    cur = self.conn.execute(f"DELETE FROM {table}")
+                except sqlite3.Error:
+                    continue          # a profile older than that table
+                removed[table] = int(cur.rowcount if cur.rowcount > 0 else 0)
+            self.conn.commit()
+        return removed
+
     def delete_study_session(self, session_id: int) -> bool:
         with self._lock:
             cur = self.conn.execute("DELETE FROM study_sessions WHERE id=?", (session_id,))

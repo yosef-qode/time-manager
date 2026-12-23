@@ -96,6 +96,8 @@ class SettingsPage(QWidget):
     update_available = Signal(object)
     #: He wants the dashboard again: the window decides what that means.
     back_requested = Signal()
+    #: Every plan and sitting was just deleted: the window refreshes its screens.
+    study_cleared = Signal()
     # (kind, version, release) - kind is "newer", "current" or "failed".
     update_checked = Signal(object)
 
@@ -332,6 +334,21 @@ class SettingsPage(QWidget):
         self._data_label = QLabel()
         general_form.addRow(self._data_label, backup_holder)
         self._form_column.addWidget(self.general_box)
+
+        # ---------------------------------------------------------- study data
+        # It lives here, beside Back up now, because this is where data is
+        # managed and the backup it takes is right next to the button that
+        # takes backups by hand. The Sessions page shows sittings, not the
+        # whole study side, so a wipe would be half-explained there.
+        self.study_data_box = QGroupBox()
+        study_form = _form(self.study_data_box)
+        self.wipe_study_button = QPushButton()
+        self.wipe_study_button.setObjectName("Danger")
+        self.wipe_study_button.clicked.connect(self._wipe_study)
+        study_form.addRow("", self.wipe_study_button)
+        self.wipe_study_hint = _hint(tr("set.wipe_study_hint"))
+        study_form.addRow("", self.wipe_study_hint)
+        self._form_column.addWidget(self.study_data_box)
 
         # ---------------------------------------------------------- study sound
         self.sound_box = QGroupBox()
@@ -638,6 +655,10 @@ class SettingsPage(QWidget):
         self.confirm_schedule.setText(tr("set.confirm_schedule_delete"))
         self.confirm_hint.setText(tr("set.confirm_hint"))
 
+        self.study_data_box.setTitle(tr("set.group_study_data"))
+        self.wipe_study_button.setText(tr("set.wipe_study"))
+        self.wipe_study_hint.setText(tr("set.wipe_study_hint"))
+
         self.updates_box.setTitle(tr("set.group_updates"))
         self._check_label.setText(tr("set.update_check_label"))
         self.update_check.setText(tr("set.update_check"))
@@ -907,6 +928,45 @@ class SettingsPage(QWidget):
     def _toggle_sound(self, enabled: bool) -> None:
         """The switch: off means silence for every future session too."""
         self.service.set_study_sound_enabled(bool(enabled))
+
+    def _wipe_study(self) -> None:
+        """Delete every plan and sitting, after saying it in numbers.
+
+        The numbers come from the database at the moment the box opens, the
+        backup path is in the box before he confirms, and nothing is deleted if
+        the backup could not be taken.
+        """
+        counts = self.service.study_plan_counts()
+        if not counts["plans"] and not counts["ahead"] and not counts["behind"]:
+            _say(self.message, tr("set.wipe_study_nothing"))
+            return
+        from app.config.settings import profile_dir
+
+        folder = str(profile_dir() / "backups")
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle(tr("set.wipe_study_title"))
+        box.setText(tr("set.wipe_study_body", plans=counts["plans"],
+                       ahead=counts["ahead"], behind=counts["behind"],
+                       recorded=counts["recorded"], folder=folder))
+        confirm = box.addButton(tr("set.wipe_study_confirm"),
+                                QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box.addButton(tr("dlg.cancel"), QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(cancel)      # Enter must not delete a term of work
+        box.exec()
+        if box.clickedButton() is not confirm:
+            return
+        try:
+            backup, removed = self.service.wipe_study_data()
+        except Exception as exc:  # noqa: BLE001 - nothing was deleted
+            _say(self.message, tr("set.wipe_study_failed", error=str(exc)), "bad")
+            return
+        sittings = int(removed.get("study_sessions", 0))
+        where = str(backup) if backup is not None else folder
+        _say(self.message, tr("set.wipe_study_done", plans=counts["plans"],
+                              sittings=sittings, folder=where), "ok")
+        # The page and the screens behind it must show an empty study side now.
+        self.study_cleared.emit()
 
     def _test_sound(self) -> None:
         """Play the current study sound for a few seconds, or stop it now."""

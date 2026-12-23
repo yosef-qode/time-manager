@@ -404,6 +404,8 @@ class MainWindow(QMainWindow):
         self.settings_page = SettingsPage(self.service)
         self.settings_page.update_available.connect(self._show_update_offer)
         self.settings_page.back_requested.connect(lambda: self._select_nav("dashboard"))
+        # A wiped study side must show as wiped everywhere, not on the next tick.
+        self.settings_page.study_cleared.connect(self._after_study_wiped)
         self.pages.addWidget(self.settings_page)
 
         # The study reader: opened by the monitor's session state, never by a
@@ -1465,6 +1467,14 @@ class MainWindow(QMainWindow):
     def _open_extension_help(self) -> None:
         """Install/pair instructions for the browser extension (Help button)."""
         ExtensionHelpDialog(self.service, parent=self).exec()
+
+    def _after_study_wiped(self) -> None:
+        """Every plan and sitting is gone: repaint every screen that showed one."""
+        self.refresh()
+        self.refresh_sessions()
+        self.refresh_timeline()
+        if self.tray is not None:
+            self.tray.update_status(self.service.snapshot())
 
     def _open_settings(self) -> None:
         """Open settings where it lives: a page in this window."""
