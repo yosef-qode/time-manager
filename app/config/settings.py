@@ -150,6 +150,15 @@ def load_settings() -> AppSettings:
     except ValueError as exc:
         log.warning("Config invalid (%s); using defaults.", exc)
         return AppSettings()
+    if settings.ipc_port == 0:
+        # 0 means "OS, pick any free port", which is right for the demo and the
+        # tests and wrong for a real profile: the port changed every launch, the
+        # extension had never seen the new one, and the settings page showed a
+        # number nothing was listening on. A stored 0 is treated as the
+        # documented default from here on.
+        log.warning("Config had ipc_port 0 (OS-chosen); using %s instead.",
+                    IPC_DEFAULT_PORT)
+        settings.ipc_port = IPC_DEFAULT_PORT
     return settings
 
 

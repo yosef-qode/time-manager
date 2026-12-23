@@ -29,7 +29,7 @@ from pathlib import Path
 from PySide6.QtCore import QTimer, Qt, Signal
 
 from app import __version__
-from app.config.settings import load_settings, save_settings
+from app.config.settings import IPC_DEFAULT_PORT, load_settings, save_settings
 from app.core import update as update_mod
 from app.core.study.pomodoro import PRESETS
 from app.i18n import current_language, tr
@@ -228,16 +228,23 @@ class SettingsPage(QWidget):
 
         self.port = plain_field(QSpinBox())
         self.port.setRange(1024, 65535)
-        self.port.setValue(int(self._setting("ipc_port", 17846) or 17846))
+        self.port.setValue(int(self._setting("ipc_port", IPC_DEFAULT_PORT)
+                              or IPC_DEFAULT_PORT))
         # The field used to be a promise the page did not keep: it showed one
         # number while the agent listened on another, and he paired the
         # extension with the wrong one. It now applies as he changes it, so
         # the field and the line under it always agree.
+        #: The last refusal from a port move, so Copy can refuse in turn.
+        self._port_note = ""
         self._port_timer = QTimer(self)
         self._port_timer.setSingleShot(True)
         self._port_timer.setInterval(400)
         self._port_timer.timeout.connect(self._apply_port)
         self.port.valueChanged.connect(lambda _value: self._port_timer.start())
+        # Leaving the field (Enter or Tab) applies it now rather than waiting
+        # out the debounce: the shorter the window where the field and the
+        # server disagree, the less there is to misread.
+        self.port.editingFinished.connect(self._apply_port)
         self._port_label = QLabel()
         browser_layout.addRow(self._port_label, self.port)
 
@@ -704,6 +711,7 @@ class SettingsPage(QWidget):
         port = int(self.port.value())
         moved, why = self.service.set_ipc_port(port)
         if moved:
+            self._port_note = ""
             self._refresh_link_state()
             return True, ""
         key = {
@@ -713,6 +721,7 @@ class SettingsPage(QWidget):
             "link_down": "set.port_link_down",
         }.get(why, "set.port_bind_failed")
         note = tr(key, port=port)
+        self._port_note = note
         detail = str(getattr(self.service, "_ipc_last_reason", "") or "")
         self.link_state.setToolTip(detail)
         live = self.service.ipc_listening_port()
@@ -725,17 +734,29 @@ class SettingsPage(QWidget):
         self.link_state.setText(note)
         return False, note
 
-    def _refresh_link_state(self) -> None:
-        """Say whether anything is listening, and on which port."""
+    def _settled_port(self) -> int | None:
+        """The port the server is on right now, after flushing any pending change.
+
+        Every reader on this page goes through here, so the field, the state
+        line and the pairing block are the same number at the same moment. A
+        pending change is applied first; if it is refused, the field goes back
+        to what is real and the caller is told by the returned value.
+        """
+        if self._port_timer.isActive():
+            self._apply_port()
         live = self.service.ipc_listening_port()
         if live:
-            # One rule, no exceptions: the control shows the port the agent is
-            # really on. If they ever drifted apart, the field follows the
-            # server, never the other way round.
             if int(self.port.value()) != live:
                 self.port.blockSignals(True)
                 self.port.setValue(live)
                 self.port.blockSignals(False)
+            return live
+        return None
+
+    def _refresh_link_state(self) -> None:
+        """Say whether anything is listening, and on which port."""
+        live = self._settled_port()
+        if live:
             self.link_state.setText(tr("set.port_listening", port=live))
             return
         self.link_state.setText(tr(
@@ -744,10 +765,22 @@ class SettingsPage(QWidget):
         ))
 
     def _copy_pairing(self) -> None:
-        """Copy host, port and token as one block for the extension."""
+        """Copy host, port and token as one block for the extension.
+
+        The port is read after any pending change is flushed, and only once the
+        server is really on it. A move that failed means there is nothing true
+        to copy, so the page says the link is unchanged instead of handing him
+        a number that will not connect.
+        """
         from PySide6.QtWidgets import QApplication
 
-        live = self.service.ipc_listening_port() or int(self.port.value())
+        live = self._settled_port()
+        if not live:
+            _say(self.message, tr("set.pair_no_port"), "warn")
+            return
+        if self._port_note:
+            _say(self.message, tr("set.pair_port_unchanged", port=live), "warn")
+            return
         block = (
             f"{tr('set.pair_host')}: 127.0.0.1\n"
             f"{tr('set.pair_port')}: {live}\n"

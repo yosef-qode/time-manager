@@ -88,3 +88,45 @@ def test_save_uses_the_same_port_step(page, monkeypatch):
                         lambda port: calls.append(port) or (True, ""))
     page.save_button.click()
     assert calls, "Save did not go through the same port step"
+
+
+# ---------------------------------------- typing a port and copying immediately
+def test_typing_a_port_and_copying_at_once_copies_what_the_server_uses(page, monkeypatch):
+    """The debounce window is not a licence to copy a number that is not live."""
+    from PySide6.QtWidgets import QApplication
+
+    monkeypatch.setattr(page.service, "set_ipc_port", lambda port: (True, ""))
+    monkeypatch.setattr(page.service, "ipc_listening_port", lambda: 19001)
+    page.port.blockSignals(True)
+    page.port.setValue(19002)          # typed, not yet applied
+    page.port.blockSignals(False)
+    page._port_timer.start()           # the debounce is still pending
+    page._copy_pairing()               # he presses Copy straight away
+    block = QApplication.clipboard().text()
+    assert "19001" in block
+    assert "19002" not in block
+
+
+def test_copy_refuses_when_the_port_could_not_be_opened(page, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    QApplication.clipboard().setText("untouched")
+    monkeypatch.setattr(page.service, "set_ipc_port", lambda port: (False, "busy"))
+    monkeypatch.setattr(page.service, "ipc_listening_port", lambda: 17846)
+    page.port.blockSignals(True)
+    page.port.setValue(19999)
+    page.port.blockSignals(False)
+    page._port_timer.start()
+    page._copy_pairing()
+    assert QApplication.clipboard().text() == "untouched", "it copied a port that will not connect"
+    assert "17846" in page.message.text()
+
+
+def test_copy_refuses_when_nothing_is_listening(page, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    QApplication.clipboard().setText("untouched")
+    monkeypatch.setattr(page.service, "ipc_listening_port", lambda: None)
+    page._copy_pairing()
+    assert QApplication.clipboard().text() == "untouched"
+    assert page.message.text() != ""

@@ -150,7 +150,12 @@ class ManagePlansDialog(QDialog):
         self.notice_label.setObjectName("Hint")
         self.notice_label.setWordWrap(True)
         self.notice_label.setVisible(False)
+        self.ask_again_button = QPushButton(tr("confirm.ask_again"))
+        self.ask_again_button.setObjectName("Ghost")
+        self.ask_again_button.setVisible(False)
+        self.ask_again_button.clicked.connect(self._ask_again_for_plans)
         layout.addWidget(self.notice_label)
+        layout.addWidget(self.ask_again_button)
 
         buttons = QDialogButtonBox()
         self.close_button = buttons.addButton(QDialogButtonBox.StandardButton.Close)
@@ -194,6 +199,12 @@ class ManagePlansDialog(QDialog):
                 return schedule
         return None
 
+    def _ask_again_for_plans(self) -> None:
+        """Turn the question back on for plan deletes, from the notice itself."""
+        set_asking(self._service.db, ASK_SCHEDULE_KEY, True)
+        self.ask_again_button.setVisible(False)
+        self.notice_label.setText(tr("confirm.asking_again"))
+
     def _choose_book(self, schedule_id: int) -> None:
         schedule = self._schedule(schedule_id)
         if schedule is None:
@@ -229,6 +240,8 @@ class ManagePlansDialog(QDialog):
             self.notice_label.setText(
                 tr("plans.deleted_notice", name=name) + "\n\n" + statement(facts))
             self.notice_label.setVisible(True)
+            # The way back sits under the notice, where he would think of it.
+            self.ask_again_button.setVisible(True)
         self._service.delete_study_schedule(schedule_id)
         self.reload()
         self.changed.emit()

@@ -267,7 +267,20 @@ class MainWindow(QMainWindow):
 
         self.banner = label("", "Banner", wrap=True)
         self.banner.setVisible(False)
-        outer.addWidget(self.banner)
+        # After a silenced delete this row offers the way back, at the moment
+        # he would think of it: where the delete happened, not in Settings.
+        self.ask_again_button = QPushButton(tr("confirm.ask_again"))
+        self.ask_again_button.setObjectName("Ghost")
+        self.ask_again_button.setVisible(False)
+        self._ask_again_shown = False
+        self.ask_again_button.clicked.connect(self._ask_again_for_rules)
+        self.banner_row = QWidget()
+        banner_layout = QHBoxLayout(self.banner_row)
+        banner_layout.setContentsMargins(0, 0, 0, 0)
+        banner_layout.addWidget(self.banner, 1)
+        banner_layout.addWidget(self.ask_again_button)
+        self.banner_row.setVisible(False)
+        outer.addWidget(self.banner_row)
 
         # A newer build on GitHub: one quiet line, and nothing is downloaded
         # until he presses the button. Hidden until the check comes back newer.
@@ -1127,6 +1140,7 @@ class MainWindow(QMainWindow):
         banner = viewmodel.pause_banner(snapshot)
         self.banner.setText(banner or "")
         self.banner.setVisible(bool(banner))
+        self.banner_row.setVisible(bool(banner) or self._ask_again_shown)
         self.security_banner.set_notices(viewmodel.security_notices(snapshot))
         self.pause_button.setText(
             tr("mw.paused_chip",
@@ -1360,6 +1374,15 @@ class MainWindow(QMainWindow):
             self.refresh()
             self.refresh_timeline()
 
+    def _ask_again_for_rules(self) -> None:
+        """Turn the question back on for rule deletes, from the notice itself."""
+        confirm.set_asking(self.service.db, confirm.ASK_RULE_KEY, True)
+        self._ask_again_shown = False
+        self.ask_again_button.setVisible(False)
+        self.banner.setText(tr("confirm.asking_again"))
+        self.banner.setVisible(True)
+        self.banner_row.setVisible(True)
+
     def _edit_rule(self, rule_id: int) -> None:
         rule = next((r for r in self.service.list_rules() if r.id == rule_id), None)
         if rule is None:
@@ -1429,6 +1452,10 @@ class MainWindow(QMainWindow):
                 confirm.set_asking(db, confirm.ASK_RULE_KEY, False)
         self.service.delete_rule(rule_id)
         self.statusBar().showMessage(tr("card.deleted"), 4000)
+        if not confirm.should_ask(db, confirm.ASK_RULE_KEY):
+            self._ask_again_shown = True
+            self.ask_again_button.setVisible(True)
+            self.banner_row.setVisible(True)
         self.refresh()
 
     def _toggle_rule(self, rule_id: int, enable: bool) -> None:

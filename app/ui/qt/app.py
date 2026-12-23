@@ -132,6 +132,14 @@ def run_gui(db_path: str | None = None, *, notifier_out: list | None = None) -> 
         QMessageBox.information(None, tr("handover.title"), text)
         return 3
 
+    # A GUI run must sit on a stable port: the extension is paired to a number,
+    # and an OS-chosen port is a new number every launch. 0 stays the demo's
+    # and the tests' way of asking for an ephemeral port.
+    if int(getattr(service.settings, "ipc_port", 0) or 0) == 0:
+        from app.config.settings import IPC_DEFAULT_PORT
+
+        service.settings.ipc_port = IPC_DEFAULT_PORT
+
     try:
         service.start_background()
     except AgentAlreadyRunning as exc:
