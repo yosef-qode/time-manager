@@ -1,0 +1,315 @@
+"""Choosing the apps a sitting allows, without typing executable names.
+
+He asked how to exclude an app from a sitting, was told to type `code.exe` into
+a comma-separated field, and said "make it easier". The field is now what it
+should have been: the allowed apps as chips he can remove with one click, and a
+picker that lists what is running with its real name and icon.
+
+Only running processes are listed. That is the honest list: it is what the app
+can see, with the icon it can actually read, and it is what he is looking at
+when he decides. Anything not running right now is one typed name away, which
+stays as the fallback rather than the main path. An app already listed is kept
+and shown even when it is not running, so nothing he chose disappears.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+
+from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLayout, QLineEdit, QMenu,
+                               QPushButton, QVBoxLayout, QWidget)
+
+from app.core.rules.matcher import normalize_executable
+from app.i18n import tr
+from app.ui.qt.icons import (IconCache, executable_icon_key,
+                             running_executable_paths, resolve_executable)
+
+__all__ = ["AppChips", "FlowLayout", "running_choices"]
+
+
+class FlowLayout(QLayout):
+    """Lays chips out left to right and wraps to the next line.
+
+    A row of QHBoxLayout chips runs off the edge of the form once a sitting
+    allows more than three or four apps, and the dialog cannot scroll
+    sideways. Wrapping keeps every chip visible and clickable at any count.
+    """
+
+    def __init__(self, parent: QWidget | None = None, spacing: int = 6) -> None:
+        super().__init__(parent)
+        self._items: list = []
+        self._spacing = spacing
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item) -> None:  # noqa: N802 - Qt's own name
+        self._items.append(item)
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemAt(self, index: int):  # noqa: N802 - Qt's own name
+        return self._items[index] if 0 <= index < len(self._items) else None
+
+    def takeAt(self, index: int):  # noqa: N802 - Qt's own name
+        if 0 <= index < len(self._items):
+            return self._items.pop(index)
+        return None
+
+    def expandingDirections(self) -> Qt.Orientations:  # noqa: N802
+        return Qt.Orientations(Qt.Orientation(0))
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802 - Qt's own name
+        return True
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802
+        return self._layout(QRect(0, 0, width, 0), apply=False)
+
+    def setGeometry(self, rect: QRect) -> None:  # noqa: N802 - Qt's own name
+        super().setGeometry(rect)
+        self._layout(rect, apply=True)
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt's own name
+        return self.minimumSize()
+
+    def minimumSize(self) -> QSize:  # noqa: N802 - Qt's own name
+        size = QSize()
+        for item in self._items:
+            size = size.expandedTo(item.minimumSize())
+        margins = self.contentsMargins()
+        return size + QSize(margins.left() + margins.right(),
+                            margins.top() + margins.bottom())
+
+    def _layout(self, rect: QRect, *, apply: bool) -> int:
+        margins = self.contentsMargins()
+        area = rect.adjusted(margins.left(), margins.top(),
+                             -margins.right(), -margins.bottom())
+        x, y, line_height = area.x(), area.y(), 0
+        for item in self._items:
+            hint = item.sizeHint()
+            if x + hint.width() > area.right() + 1 and line_height > 0:
+                x = area.x()
+                y += line_height + self._spacing
+                line_height = 0
+            if apply:
+                item.setGeometry(QRect(QPoint(x, y), hint))
+            x += hint.width() + self._spacing
+            line_height = max(line_height, hint.height())
+        return y + line_height - rect.y() + margins.bottom()
+
+
+def _ticked(name: str, on: bool) -> str:
+    """The tick lives in the words: the menu's own check mark is not drawn."""
+    return f"✓  {name}" if on else f"     {name}"
+
+
+def running_choices(icons: IconCache | None = None) -> list[tuple[str, str, QIcon]]:
+    """(exe name, path, icon) for what is running now, sorted by name."""
+    out: list[tuple[str, str, QIcon]] = []
+    for exe, path in sorted(running_executable_paths().items()):
+        try:
+            name = normalize_executable(exe)
+        except ValueError:  # not something a sitting could name; skip it
+            continue
+        icon = QIcon()
+        if icons is not None:
+            key = executable_icon_key(path, exe)
+            pixmap = icons.get(key) or icons.store_executable(key, path)
+            if pixmap is not None:
+                icon = QIcon(pixmap)
+        out.append((name, path, icon))
+    return out
+
+
+class AppChips(QWidget):
+    """The allowed apps: chips, a picker, and a typed fallback."""
+
+    changed = Signal()
+
+    def __init__(self, executables: Iterable[str] = (), parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._icons = IconCache()
+        self._values: list[str] = []
+        for item in executables:
+            self._remember(str(item))
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(6)
+        self.chip_row = FlowLayout(spacing=6)
+        outer.addLayout(self.chip_row)
+        outer.setSizeConstraint(QVBoxLayout.SetMinimumSize)
+        self.empty_label = QLabel(tr("study.apps_none"))
+        self.empty_label.setObjectName("Hint")
+        outer.addWidget(self.empty_label)
+
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        self.pick_button = QPushButton(tr("study.apps_pick"))
+        self.pick_button.setObjectName("Ghost")
+        self.pick_button.setCursor(Qt.PointingHandCursor)
+        self.pick_button.clicked.connect(self.open_picker)
+        row.addWidget(self.pick_button)
+        self.type_button = QPushButton(tr("study.apps_type"))
+        self.type_button.setObjectName("Ghost")
+        self.type_button.setCursor(Qt.PointingHandCursor)
+        self.type_button.clicked.connect(self.show_typed)
+        row.addWidget(self.type_button)
+        row.addStretch(1)
+        outer.addLayout(row)
+        # The typed name gets its own line, so a field appearing does not shove
+        # the two buttons around mid-dialog.
+        self.typed = QLineEdit()
+        self.typed.setPlaceholderText(tr("study.apps_type_hint"))
+        self.typed.setVisible(False)
+        self.typed.returnPressed.connect(self.add_typed)
+        outer.addWidget(self.typed)
+
+        self._rebuild()
+
+    # ------------------------------------------------------------------ data
+    def values(self) -> tuple[str, ...]:
+        return tuple(self._values)
+
+    def set_values(self, executables: Iterable[str]) -> None:
+        self._values = []
+        for item in executables:
+            self._remember(str(item))
+        self._rebuild()
+
+    def _remember(self, executable: str) -> None:
+        # The sitting stores the canonical name (`code.exe`, never `code` or a
+        # full path), so the chips and the picker compare the same thing the
+        # matcher will compare when the sitting runs.
+        try:
+            name = normalize_executable(executable)
+        except ValueError:
+            return
+        if name not in {value.lower() for value in self._values}:
+            self._values.append(name)
+
+    def add(self, executable: str) -> None:
+        before = len(self._values)
+        self._remember(executable)
+        if len(self._values) != before:
+            self._rebuild()
+            self.changed.emit()
+
+    def remove(self, executable: str) -> None:
+        self._values = [value for value in self._values
+                        if value.lower() != executable.lower()]
+        self._rebuild()
+        self.changed.emit()
+
+    # ------------------------------------------------------------------- ui
+    def _rebuild(self) -> None:
+        while self.chip_row.count():
+            item = self.chip_row.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        for executable in self._values:
+            self.chip_row.addWidget(self._chip(executable))
+        self.empty_label.setVisible(not self._values)
+        self.chip_row.invalidate()
+        self.updateGeometry()
+        self._fit_height()
+
+    def chip(self, executable: str):
+        """The chip for one allowed app, or None when it is not allowed."""
+        name = normalize_executable(executable)
+        for widget in self.chip_widgets():
+            if widget.property("app") == name:
+                return widget
+        return None
+
+    def chip_widgets(self) -> list:
+        """The chips in the order they are drawn."""
+        return [self.chip_row.itemAt(index).widget()
+                for index in range(self.chip_row.count())]
+
+    def _fit_height(self) -> None:
+        """Ask the wrapping layout how tall it is at this width.
+
+        QFormLayout asks a row for a single height hint and never re-asks after
+        a width change, so a row of chips that grows a second line would be cut
+        off. Setting the minimum here keeps every line inside the dialog.
+        """
+        if not self._values:
+            self.setMinimumHeight(0)
+            return
+        self.setMinimumHeight(self.chip_row.heightForWidth(max(self.width(), 240)))
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt's own name
+        super().resizeEvent(event)
+        self._fit_height()
+
+    def _chip(self, executable: str) -> QWidget:
+        """One allowed app: its name, and one click to drop it."""
+        chip = QPushButton(f"{executable}  ×")
+        chip.setObjectName("Chip")
+        chip.setProperty("app", executable.lower())
+        chip.setProperty("role", "muted")
+        chip.setCursor(Qt.PointingHandCursor)
+        chip.setToolTip(tr("study.apps_remove", app=executable))
+        chip.clicked.connect(lambda _checked=False, name=executable: self.remove(name))
+        path = resolve_executable(executable, running_executable_paths())
+        if path:
+            key = executable_icon_key(path, executable)
+            pixmap = self._icons.get(key) or self._icons.store_executable(key, path)
+            if pixmap is not None:
+                chip.setIcon(QIcon(pixmap))
+                chip.setIconSize(QSize(16, 16))
+        return chip
+
+    def _pick(self, action, executable: str, on: bool) -> None:
+        """A tick in the popup adds the app; clearing it drops the app."""
+        if on:
+            self.add(executable)
+        else:
+            self.remove(executable)
+        action.setText(_ticked(executable, on))
+
+    def show_typed(self) -> None:
+        self.typed.setVisible(True)
+        self.typed.setFocus()
+
+    def add_typed(self) -> None:
+        text = self.typed.text().strip()
+        if not text:
+            return
+        # A pasted path is accepted as its own name: that is what the rules and
+        # the matcher compare against.
+        name = text.replace("\\", "/").rsplit("/", 1)[-1]
+        self.add(name)
+        self.typed.clear()
+        self.typed.setVisible(False)
+
+    def open_picker(self) -> QMenu:
+        """One popup, what is running now, ticked and unticked in place."""
+        menu = self.picker_menu()
+        menu.exec(self.pick_button.mapToGlobal(self.pick_button.rect().bottomLeft()))
+        return menu
+
+    def picker_menu(self) -> QMenu:
+        """The popup's contents, built without opening it (tests read it)."""
+        menu = QMenu(self)
+        choices = running_choices(self._icons)
+        if not choices:
+            action = menu.addAction(tr("study.apps_none_running"))
+            action.setEnabled(False)
+        else:
+            allowed = {value.lower() for value in self._values}
+            for exe, _path, icon in choices:
+                name = normalize_executable(exe)
+                action = menu.addAction(icon, _ticked(name, name in allowed))
+                action.setCheckable(True)
+                action.setChecked(name in allowed)
+                action.toggled.connect(
+                    lambda on, picked=name, item=action:
+                    self._pick(item, picked, on))
+        menu.addSeparator()
+        menu.addAction(tr("study.apps_type"), self.show_typed)
+        return menu

@@ -310,6 +310,13 @@ QLabel#Chip {{
     border: 0; border-radius: {max(6, control // 2)}px;
     padding: 4px 12px; font-size: 12px; font-weight: 600;
 }}
+QPushButton#Chip {{
+    background: {t.chip_muted}; color: {t.chip_text};
+    border: 0; border-radius: {max(6, control // 2)}px;
+    padding: 4px 12px; font-size: 12px; font-weight: 600;
+    text-align: left;
+}}
+QPushButton#Chip:hover {{ background: {t.surface_alt}; color: {t.text}; }}
 {role_rules}
 QLabel#Banner {{
     background: {t.banner_bg}; border: {border}px solid {t.banner_line};

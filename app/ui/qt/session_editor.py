@@ -35,6 +35,7 @@ from app.core.study.models import (
     StudySession,
 )
 from app.i18n import tr
+from app.ui.qt.app_picker import AppChips
 from app.ui.qt.widgets import ComboBox, SegmentedControl, plain_field
 
 
@@ -176,7 +177,7 @@ class SessionEditDialog(QDialog):
         self._name_label = QLabel()
         form.addRow(self._name_label, self.name)
 
-        self.allowed = QLineEdit(", ".join(session.allowed_apps))
+        self.allowed = AppChips(session.allowed_apps)
         self._allowed_label = QLabel()
         form.addRow(self._allowed_label, self.allowed)
 
@@ -334,7 +335,7 @@ class SessionEditDialog(QDialog):
 
     # ------------------------------------------------------------------- save
     def values(self) -> dict:
-        apps = [part.strip() for part in self.allowed.text().split(",")]
+        apps = list(self.allowed.values())
         domains = [part.strip() for part in self.domains.text().split(",")]
         return {
             "start_time": self.time.text().strip(),

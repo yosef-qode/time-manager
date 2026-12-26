@@ -1536,12 +1536,14 @@ def test_session_editor_saves_and_shows_refusals(qapp, tmp_path):
 
     dialog.name.setText("منطق · صفحة 1 لصفحة 12")
     dialog.duration.setValue(45)
-    dialog.allowed.setText("TimeManagerTray.exe, SumatraPDF.exe")
+    dialog.allowed.set_values(["TimeManagerTray.exe", "SumatraPDF.exe"])
     dialog._save()
     assert calls[-1] == {
         "start_time": "16:00", "duration_minutes": 45,
         "name": "منطق · صفحة 1 لصفحة 12",
-        "allowed_apps": ["TimeManagerTray.exe", "SumatraPDF.exe"],
+        # 1.8.11: the chips store the canonical name the matcher compares, so
+        # the case he typed no longer rides along into the sitting.
+        "allowed_apps": ["timemanagertray.exe", "sumatrapdf.exe"],
         # v9: the editor also carries the website list, the website setting and
         # the repeat rule. An untouched sitting sends Block all websites.
         "allowed_domains": [],
