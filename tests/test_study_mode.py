@@ -79,13 +79,20 @@ def machine(db, clock, **kwargs):
     ), controller
 
 
+def start(runner, snap):
+    """The sitting's time has come: he presses Start, as he now must."""
+    runner.tick(snap)
+    assert runner.start_session() is True
+    return runner.tick(snap)
+
+
 # ------------------------------------------------------------- the two modes
 def test_strict_close_is_the_default_for_a_stored_profile(db):
     """Absent setting = Strict close, including for a profile from before it."""
     db.add_study_session(session())
     runner, controller = machine(db, FakeClock(datetime(2026, 12, 21, 16, 0)))
     assert runner.mode() is StudyMode.STRICT_CLOSE
-    tick = runner.tick(snapshot((10, "discord.exe"), foreground=10))
+    tick = start(runner, snapshot((10, "discord.exe"), foreground=10))
     assert tick.block is None                 # nothing covered...
     assert 10 in controller.requests          # ...the app was asked to close
 
@@ -94,7 +101,7 @@ def test_overlay_covers_instead_of_closing(db):
     db.set_setting("study_mode", "overlay")
     db.add_study_session(session())
     runner, controller = machine(db, FakeClock(datetime(2026, 12, 21, 16, 0)))
-    tick = runner.tick(snapshot((10, "discord.exe"), foreground=10))
+    tick = start(runner, snapshot((10, "discord.exe"), foreground=10))
     assert tick.block is not None and tick.block.pid == 10
     assert controller.requests == []
 
@@ -102,7 +109,7 @@ def test_overlay_covers_instead_of_closing(db):
 def test_the_mode_change_takes_effect_on_the_next_tick(db):
     db.add_study_session(session())
     runner, controller = machine(db, FakeClock(datetime(2026, 12, 21, 16, 0)))
-    runner.tick(snapshot((10, "discord.exe"), foreground=10))
+    start(runner, snapshot((10, "discord.exe"), foreground=10))
     db.set_setting("study_mode", "overlay")
     tick = runner.tick(snapshot((10, "discord.exe"), foreground=10))
     assert tick.block is not None
@@ -113,7 +120,7 @@ def test_strict_close_closes_a_game_that_was_open_before_the_sitting(db):
     db.add_study_session(session())
     runner, controller = machine(db, FakeClock(datetime(2026, 12, 21, 16, 0)))
     controller.dead = set()
-    tick = runner.tick(snapshot((20, "LeagueClient.exe"), foreground=20))
+    tick = start(runner, snapshot((20, "LeagueClient.exe"), foreground=20))
     assert 20 in controller.requests
     assert tick.block is None
 
@@ -121,8 +128,8 @@ def test_strict_close_closes_a_game_that_was_open_before_the_sitting(db):
 def test_system_processes_and_time_manager_are_never_closed(db):
     db.add_study_session(session())
     runner, controller = machine(db, FakeClock(datetime(2026, 12, 21, 16, 0)))
-    runner.tick(snapshot((4, "System"), (999, "TimeManagerTray.exe"), (10, "discord.exe"),
-                         foreground=10))
+    start(runner, snapshot((4, "System"), (999, "TimeManagerTray.exe"), (10, "discord.exe"),
+                           foreground=10))
     assert 4 not in controller.requests
     assert 999 not in controller.requests
     assert 10 in controller.requests
@@ -133,7 +140,7 @@ def test_away_freezes_the_clock_and_keeps_the_rule(db):
     db.add_study_session(session())
     clock = FakeClock(datetime(2026, 12, 21, 16, 0))
     runner, controller = machine(db, clock)
-    runner.tick(snapshot((10, "discord.exe"), foreground=10))
+    start(runner, snapshot((10, "discord.exe"), foreground=10))
     clock.advance(130)
     paused = runner.tick(snapshot((10, "discord.exe"), foreground=10, idle_seconds=900))
     assert paused.phase is SessionPhase.PAUSED
@@ -149,7 +156,7 @@ def test_coming_back_resumes_the_sitting(db):
     db.add_study_session(session())
     clock = FakeClock(datetime(2026, 12, 21, 16, 0))
     runner, _ = machine(db, clock)
-    runner.tick(snapshot((10, "discord.exe"), foreground=10))
+    start(runner, snapshot((10, "discord.exe"), foreground=10))
     clock.advance(130)
     runner.tick(snapshot((10, "discord.exe"), foreground=10, idle_seconds=900))
     clock.advance(5)
@@ -166,7 +173,7 @@ def test_a_break_releases_the_rule_and_says_so(db):
     db.add_study_session(session())
     clock = FakeClock(datetime(2026, 12, 21, 16, 0))
     runner, controller = machine(db, clock)
-    runner.tick(snapshot((10, "discord.exe"), foreground=10))
+    start(runner, snapshot((10, "discord.exe"), foreground=10))
     clock.advance(61)  # the work interval ends, the break begins
     on_break = runner.tick(snapshot((10, "discord.exe"), foreground=10))
     assert on_break.pomodoro is not None and on_break.pomodoro.is_work is False
@@ -181,7 +188,7 @@ def test_the_wait_after_a_break_holds_until_he_presses_continue(db):
     db.add_study_session(session())
     clock = FakeClock(datetime(2026, 12, 21, 16, 0))
     runner, controller = machine(db, clock)
-    runner.tick(snapshot((10, "discord.exe"), foreground=10))
+    start(runner, snapshot((10, "discord.exe"), foreground=10))
     clock.advance(61)
     runner.tick(snapshot((10, "discord.exe"), foreground=10))
     clock.advance(61)  # the break is over: the sitting waits, nothing is closed
@@ -208,7 +215,7 @@ def test_block_all_closes_the_browser_when_the_extension_is_missing(db):
                                  counted_apps=("timemanagertray.exe", "chrome.exe")))
     runner, controller = machine(db, FakeClock(datetime(2026, 12, 21, 16, 0)),
                                  web_connected=lambda: False)
-    runner.tick(snapshot((10, "chrome.exe"), foreground=10))
+    start(runner, snapshot((10, "chrome.exe"), foreground=10))
     assert 10 in controller.requests
 
 
@@ -219,7 +226,7 @@ def test_only_the_allowed_websites_also_closes_the_browser_without_the_extension
                                  counted_apps=("timemanagertray.exe", "chrome.exe")))
     runner, controller = machine(db, FakeClock(datetime(2026, 12, 21, 16, 0)),
                                  web_connected=lambda: False)
-    runner.tick(snapshot((10, "chrome.exe"), foreground=10))
+    start(runner, snapshot((10, "chrome.exe"), foreground=10))
     assert 10 in controller.requests
 
 
@@ -230,7 +237,7 @@ def test_open_internet_leaves_the_browser_alone_without_the_extension(db):
                                  counted_apps=("timemanagertray.exe", "chrome.exe")))
     runner, controller = machine(db, FakeClock(datetime(2026, 12, 21, 16, 0)),
                                  web_connected=lambda: False)
-    runner.tick(snapshot((10, "chrome.exe"), foreground=10))
+    start(runner, snapshot((10, "chrome.exe"), foreground=10))
     assert 10 not in controller.requests
 
 
@@ -240,7 +247,7 @@ def test_a_connected_extension_leaves_the_browser_to_do_its_job(db):
                                  counted_apps=("timemanagertray.exe", "chrome.exe")))
     runner, controller = machine(db, FakeClock(datetime(2026, 12, 21, 16, 0)),
                                  web_connected=lambda: True)
-    runner.tick(snapshot((10, "chrome.exe"), foreground=10))
+    start(runner, snapshot((10, "chrome.exe"), foreground=10))
     assert 10 not in controller.requests
 
 

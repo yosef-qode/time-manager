@@ -138,6 +138,13 @@ def test_an_extra_protected_app_is_never_covered():
     assert blocked_target(snap, decision, subject="منطق", remaining_seconds=60) is None
 
 
+def start(runner, snap):
+    """The sitting's time has come: he presses Start, as he now must."""
+    runner.tick(snap)
+    assert runner.start_session() is True
+    return runner.tick(snap)
+
+
 # -------------------------------------------------------------- the machine
 def test_a_session_covers_instead_of_closing(db):
     db.add_study_session(session())
@@ -145,7 +152,7 @@ def test_a_session_covers_instead_of_closing(db):
     controller = FakeController()
     runner = machine(db, clock, controller)
 
-    tick = runner.tick(rogue_in_front())
+    tick = start(runner, rogue_in_front())
     assert tick.phase is SessionPhase.ACTIVE
     assert tick.block is not None and tick.block.pid == 10
     assert tick.to_close == ()
@@ -162,7 +169,7 @@ def test_alt_tabbing_back_is_covered_again(db):
     db.add_study_session(session())
     clock = FakeClock(datetime(2026, 12, 21, 16, 0))
     runner = machine(db, clock)
-    runner.tick(rogue_in_front())
+    start(runner, rogue_in_front())
     runner.tick(reader_in_front())
     again = runner.tick(rogue_in_front())
     assert again.block is not None and again.block.pid == 10
@@ -174,7 +181,7 @@ def test_the_cover_lifts_on_a_break_and_on_the_session_end(db):
     clock = FakeClock(datetime(2026, 12, 21, 16, 0))
     runner = machine(db, clock)
 
-    assert runner.tick(rogue_in_front()).block is not None
+    assert start(runner, rogue_in_front()).block is not None
     clock.advance(1500)  # 16:25, the first break: nothing is covered
     on_break = runner.tick(rogue_in_front())
     assert on_break.pomodoro is not None and not on_break.pomodoro.is_work
@@ -197,7 +204,7 @@ def test_a_paused_session_keeps_enforcing(db):
     db.add_study_session(session())
     clock = FakeClock(datetime(2026, 12, 21, 16, 0))
     runner = machine(db, clock)
-    runner.tick(rogue_in_front())
+    start(runner, rogue_in_front())
     clock.advance(130)
     paused = runner.tick(snapshot((10, "discord.exe"), foreground=10, idle_seconds=900))
     assert paused.phase is SessionPhase.PAUSED
@@ -210,8 +217,10 @@ def test_a_paused_session_keeps_enforcing(db):
 
 def test_the_cover_says_how_much_is_left(db):
     db.add_study_session(session())
-    clock = FakeClock(datetime(2026, 12, 21, 16, 10))
+    clock = FakeClock(datetime(2026, 12, 21, 16, 0))
     runner = machine(db, clock)
+    start(runner, rogue_in_front())
+    clock.advance(600)  # 16:10, ten minutes in
     tick = runner.tick(rogue_in_front())
     payload = tick.block.to_dict()
     assert payload["remaining_seconds"] == 3000

@@ -618,8 +618,12 @@ class MainWindow(QMainWindow):
             self.refresh_sessions()
 
     def _continue_study_break(self) -> None:
-        """He pressed كمل on the ring: work starts full, the list applies again."""
-        if self.service.resume_study_break():
+        """He pressed the ring: start the sitting, start the break, or continue.
+
+        One control, because the sitting knows which of the three it is
+        waiting for and he does not have to.
+        """
+        if self.service.press_study():
             self.refresh_sessions()
 
     # ------------------------------------------------- study reader + sound
@@ -627,6 +631,14 @@ class MainWindow(QMainWindow):
         """Open the reader for a running session, close it when it ends."""
         active = getattr(snapshot, "study_active", None)
         if not isinstance(active, dict):
+            if self._study_window is not None:
+                self._study_window.close()
+                self._study_window = None
+            self._stop_study_sound()
+            return
+        if active.get("ready"):
+            # The book opens when he presses Start, not before: until then the
+            # sitting has not begun and nothing about it is running.
             if self._study_window is not None:
                 self._study_window.close()
                 self._study_window = None
@@ -640,7 +652,10 @@ class MainWindow(QMainWindow):
         # a paused sitting is not running, so both go quiet.
         pomodoro = active.get("pomodoro")
         on_break = isinstance(pomodoro, dict) and pomodoro.get("kind") != "WORK"
-        if active.get("paused") or active.get("waiting") or on_break:
+        # The rain belongs to work he is actually doing: not to a sitting that
+        # is waiting for his press, not to a break waiting to be started.
+        if (active.get("paused") or active.get("waiting") or on_break
+                or active.get("ready") or active.get("break_ready")):
             self._stop_study_sound()
         else:
             self._start_study_sound()

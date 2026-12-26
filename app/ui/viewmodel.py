@@ -760,6 +760,8 @@ class SessionRow:
     #: The sitting is waiting for him after a break: also standing still, and
     #: ended only by pressing continue.
     waiting: bool = False
+    #: Its clock time has come and it has not begun: it waits for his Start.
+    ready: bool = False
     #: True when the sitting no longer matches the plan entry it came from.
     edited: bool = False
     #: True when the queue moved this sitting off its clock time. The label then
@@ -853,6 +855,8 @@ def sessions_view(snapshot, now: datetime | None = None) -> SessionsView:
                         and isinstance(active, dict) and active.get("paused")),
             waiting=bool(active_id is not None and item.get("id") == active_id
                          and isinstance(active, dict) and active.get("waiting")),
+            ready=bool(active_id is not None and item.get("id") == active_id
+                       and isinstance(active, dict) and active.get("ready")),
             edited=bool(item.get("edited")),
             focus_label=focus_label(totals_by_key.get(session_key(item))),
         )
@@ -862,7 +866,7 @@ def sessions_view(snapshot, now: datetime | None = None) -> SessionsView:
             if queue_start != start:
                 row = replace(row, time_label=queue_start, shifted=True,
                               scheduled_label=start)
-            if not slot.get("begun") and not slot.get("done"):
+            if not slot.get("begun") and not slot.get("done") and not slot.get("ready"):
                 row = replace(row, waiting_turn=True)
             if slot.get("skipped"):
                 row = replace(row, skipped=True)
@@ -908,18 +912,30 @@ def sessions_view(snapshot, now: datetime | None = None) -> SessionsView:
         count_label=tr("study.count", count=len(raw)),
     )
     if isinstance(active, dict):
-        if active.get("waiting"):
+        if active.get("ready"):
+            head = tr("study.ready_head")
+        elif active.get("waiting"):
             head = tr("study.waiting")
         elif active.get("paused"):
             head = tr("study.paused")
         else:
             head = tr("study.now")
-        lines = [
-            head
-            + f" · {active.get('subject', '')} · "
-            + tr("study.left", duration=format_duration(int(active.get("remaining_seconds") or 0)))
-            + " · " + tr("study.ends_at", time=str(active.get("ends_at") or "")[11:16])
-        ]
+        if active.get("ready"):
+            # Nothing has begun, so there is no end to promise: the sitting
+            # shows its length, and when it will end is his press's business.
+            lines = [
+                head + f" · {active.get('subject', '')} · "
+                + tr("study.ready_length",
+                     duration=format_duration(int(active.get("duration_seconds") or 0)))
+            ]
+        else:
+            lines = [
+                head
+                + f" · {active.get('subject', '')} · "
+                + tr("study.left", duration=format_duration(
+                    int(active.get("remaining_seconds") or 0)))
+                + " · " + tr("study.ends_at", time=str(active.get("ends_at") or "")[11:16])
+            ]
         interval = active.get("pomodoro")
         if isinstance(interval, dict):
             key = {
@@ -936,7 +952,9 @@ def sessions_view(snapshot, now: datetime | None = None) -> SessionsView:
                 work=format_duration(int(plan.get("work_seconds") or 0)),
                 rest=format_duration(int(plan.get("break_seconds") or 0)),
             ))
-        if active.get("waiting"):
+        if active.get("ready"):
+            lines.append(tr("study.ready_hint"))
+        elif active.get("waiting"):
             lines.append(tr("study.waiting_hint"))
         elif active.get("paused"):
             lines.append(tr("study.paused_reason") + " " + tr("study.paused_resume"))

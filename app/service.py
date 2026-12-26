@@ -319,7 +319,9 @@ def _session_payload(
         return None
     payload = item.session.to_dict()
     payload.update({
-        "started_at": item.started.isoformat(),
+        # A sitting he has not started has no start: the time it shows is the
+        # one it will have if he presses now, and the screen says so.
+        "started_at": None if item.ready else item.started.isoformat(),
         "ends_at": item.ends.isoformat(),
         "elapsed_seconds": item.elapsed_seconds,
         "remaining_seconds": item.remaining_seconds,
@@ -327,6 +329,7 @@ def _session_payload(
         "paused_seconds": item.paused_seconds,
         "waiting": item.waiting,
         "waited_seconds": item.waited_seconds,
+        "ready": item.ready,
     })
     if interval is not None:
         payload["pomodoro"] = interval.to_dict()
@@ -1341,6 +1344,16 @@ class AgentService:
         target = self.study.blocked()
         return target.to_dict() if target is not None else None
 
+    def press_study(self) -> bool:
+        """He pressed the ring's button: start the sitting, or continue.
+
+        One control, and the sitting's own state says what the press means, so
+        the page never has to guess which of three buttons to draw.
+        """
+        if self.study is None:
+            return False
+        return self.study.press()
+
     def resume_study_break(self) -> bool:
         """He pressed continue after a break. Work starts full, from where he was."""
         if self.study is None:
@@ -1626,7 +1639,7 @@ class AgentService:
                 sequential = self.study_sessions_in_sequence()
                 active = active_session(enabled, now_local, pauses, sequential=sequential)
                 interval = None
-                if active is not None and not active.waiting:
+                if active is not None and not active.waiting and not active.ready:
                     # A waiting sitting is between intervals: there is nothing
                     # running to show, and the ring says "continue" instead.
                     interval = interval_at(

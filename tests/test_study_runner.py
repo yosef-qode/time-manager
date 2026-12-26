@@ -8,13 +8,14 @@ from app.core.clock import FakeClock
 from app.core.enforcement.adapters import RecordingNotifier
 from app.core.enforcement.closer import ProcessCloser
 from app.core.monitoring.processes import ProcessInfo, SystemSnapshot
-from app.core.study.models import StudySession
+from app.core.study.models import StudyPauseState, StudySession
 from app.core.study.policy import AllowlistPolicy
 from app.core.study.runner import (
     SessionPhase,
     StudySessionMachine,
     active_session,
     next_session,
+    session_key,
 )
 from app.database.db import Database
 
@@ -108,15 +109,41 @@ def test_policy_extra_protected_and_always_allowed():
 
 
 # ------------------------------------------------------------------ schedule
+def pressed(at: str) -> dict:
+    """The sitting's stored state once he has pressed Start at `at`."""
+    return {session_key(session()): StudyPauseState(started_at=at)}
+
+
 def test_active_session_window():
+    """The window counts from his press, never from the clock time."""
     plan = [session()]
     assert active_session(plan, datetime(2026, 12, 21, 15, 59).astimezone()) is None
-    at_start = active_session(plan, datetime(2026, 12, 21, 16, 0).astimezone())
+    started = pressed(datetime(2026, 12, 21, 16, 0).astimezone().isoformat())
+    at_start = active_session(plan, datetime(2026, 12, 21, 16, 0).astimezone(), started)
     assert at_start is not None and at_start.remaining_seconds == 3600
-    mid = active_session(plan, datetime(2026, 12, 21, 16, 30).astimezone())
+    mid = active_session(plan, datetime(2026, 12, 21, 16, 30).astimezone(), started)
     assert mid.elapsed_seconds == 1800 and mid.remaining_seconds == 1800
+    assert active_session(plan, datetime(2026, 12, 21, 17, 0).astimezone(), started) is None
+    assert active_session(plan, datetime(2026, 12, 22, 16, 30).astimezone(), started) is None
+
+
+def test_a_sitting_whose_time_came_is_ready_and_not_running():
+    """No press, no run: it holds its own window with its whole length left."""
+    plan = [session()]
+    ready = active_session(plan, datetime(2026, 12, 21, 16, 30).astimezone())
+    assert ready is not None and ready.ready is True
+    assert ready.elapsed_seconds == 0 and ready.remaining_seconds == 3600
+    # Its window is its own length: past that it was never started.
     assert active_session(plan, datetime(2026, 12, 21, 17, 0).astimezone()) is None
-    assert active_session(plan, datetime(2026, 12, 22, 16, 30).astimezone()) is None
+
+
+def test_a_press_later_than_the_clock_time_still_gets_the_full_length():
+    plan = [session()]
+    late = pressed(datetime(2026, 12, 21, 16, 20).astimezone().isoformat())
+    item = active_session(plan, datetime(2026, 12, 21, 16, 30).astimezone(), late)
+    assert item is not None and item.ready is False
+    assert item.remaining_seconds == 3000  # ten minutes spent of its own hour
+    assert item.ends.hour == 17 and item.ends.minute == 20
 
 
 def test_active_session_prefers_the_earlier_start_when_two_overlap():
@@ -154,7 +181,8 @@ def machine(db, clock, notifier=None, controller=None):
     )
 
 
-def test_machine_reminds_once_then_holds_the_allowlist(db):
+def test_machine_announces_then_waits_for_the_press_before_closing(db):
+    """The announcement is the reminder; nothing closes until he presses."""
     db.add_study_session(session())
     clock = FakeClock(datetime(2026, 12, 21, 15, 59))
     notifier = RecordingNotifier()
@@ -164,15 +192,30 @@ def test_machine_reminds_once_then_holds_the_allowlist(db):
     assert runner.tick(snapshot((10, "discord.exe"))).phase is SessionPhase.IDLE
     assert notifier.messages == []
 
-    clock.advance(60)  # 16:00, the session starts
+    clock.advance(60)  # 16:00: the sitting's time has come
+    ready = runner.tick(snapshot((10, "discord.exe"), (11, "timemanagertray.exe")))
+    assert ready.phase is SessionPhase.READY
+    assert ready.ready_started is True
+    assert len(notifier.messages) == 1
+    assert "منطق" in notifier.messages[0][1]
+    # Nothing is closed, and none of the sitting has been spent.
+    assert controller.close_requests == []
+    assert ready.active is not None and ready.active.remaining_seconds == 3600
+
+    clock.advance(60)  # a second tick does not announce it again
+    again = runner.tick(snapshot((10, "discord.exe")))
+    assert again.ready_started is False
+    assert len(notifier.messages) == 1
+    assert controller.close_requests == []
+
+    assert runner.start_session() is True
     tick = runner.tick(snapshot((10, "discord.exe"), (11, "timemanagertray.exe")))
     assert tick.phase is SessionPhase.ACTIVE
     assert tick.started_now is True
-    assert len(notifier.messages) == 1
-    assert "منطق" in notifier.messages[0][1]
     assert controller.close_requests == [10]
+    assert len(notifier.messages) == 1  # the press says nothing new
 
-    clock.advance(60)  # a second tick must not remind again
+    clock.advance(60)  # and it is not reminded again on the next tick either
     tick = runner.tick(snapshot((11, "timemanagertray.exe")))
     assert tick.started_now is False
     assert len(notifier.messages) == 1
@@ -191,8 +234,14 @@ def test_machine_releases_at_the_end(db):
 
 
 def test_adopted_mid_session_enforces_without_reminding(db):
-    """A restart inside a session enforces it, but does not re-announce it."""
+    """A restart inside a sitting enforces it, but does not re-announce it.
+
+    The press is stored, which is what makes this a running sitting at all: a
+    restart comes back to the same clock and says nothing.
+    """
     db.add_study_session(session())
+    db.set_study_state(session_key(session()), StudyPauseState(
+        started_at=datetime(2026, 12, 21, 16, 0).astimezone().isoformat()))
     clock = FakeClock(datetime(2026, 12, 21, 16, 40))
     notifier = RecordingNotifier()
     controller = FakeController()
@@ -200,14 +249,38 @@ def test_adopted_mid_session_enforces_without_reminding(db):
     tick = runner.tick(snapshot((10, "discord.exe")))
     assert tick.phase is SessionPhase.ACTIVE
     assert tick.started_now is False
+    assert tick.active is not None and tick.active.remaining_seconds == 1200
     assert notifier.messages == []
     assert controller.close_requests == [10]
+
+
+def test_a_restart_during_the_wait_does_not_start_the_sitting(db):
+    """The wait survives a restart: nothing starts by itself."""
+    db.add_study_session(session())
+    clock = FakeClock(datetime(2026, 12, 21, 16, 10))
+    notifier = RecordingNotifier()
+    controller = FakeController()
+    runner = machine(db, clock, notifier, controller)
+    tick = runner.tick(snapshot((10, "discord.exe")))
+    assert tick.phase is SessionPhase.READY
+    assert controller.close_requests == []
+    # A new process on the same database, still inside the window.
+    clock.advance(300)
+    restarted = machine(db, clock, RecordingNotifier(), controller)
+    tick = restarted.tick(snapshot((10, "discord.exe")))
+    assert tick.phase is SessionPhase.READY
+    assert tick.ready_started is False  # no second announcement
+    assert controller.close_requests == []
 
 
 def test_machine_writes_an_audit_trail(db):
     db.add_study_session(session())
     clock = FakeClock(datetime(2026, 12, 21, 16, 0))
     runner = machine(db, clock)
+    runner.tick(snapshot())
+    kinds = [row["kind"] for row in db.list_audit(limit=10)]
+    assert "STUDY_SESSION_READY" in kinds
+    runner.start_session()
     runner.tick(snapshot())
     kinds = [row["kind"] for row in db.list_audit(limit=10)]
     assert "STUDY_SESSION_STARTED" in kinds

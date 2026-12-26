@@ -378,6 +378,10 @@ class SettingsPage(QWidget):
         self.sound_test.clicked.connect(self._test_sound)
         sound_row.addWidget(self.sound_test)
         self._test_player = None
+        #: The player's output, and an effect's own object: kept on the dialog
+        #: so neither is collected while it is playing.
+        self._test_audio = None
+        self._test_effect = None
         self._test_timer = QTimer(self)
         self._test_timer.setSingleShot(True)
         self._test_timer.timeout.connect(self._stop_test_sound)
@@ -968,12 +972,24 @@ class SettingsPage(QWidget):
         # The page and the screens behind it must show an empty study side now.
         self.study_cleared.emit()
 
+    def _sound_to_test(self) -> str:
+        """The sound to play: the one chosen in this dialog now, else the stored one.
+
+        The field holds the file he picked, so pressing Play plays that file
+        even before the setting is saved; with nothing picked, the stored sound
+        is the one that would actually run in a sitting.
+        """
+        chosen = self.sound_path.text().strip()
+        if chosen and Path(chosen).is_file():
+            return chosen
+        return self.service.study_sound_path() or ""
+
     def _test_sound(self) -> None:
         """Play the current study sound for a few seconds, or stop it now."""
         if self._test_player is not None:
             self._stop_test_sound()
             return
-        path = self.service.study_sound_path()
+        path = self._sound_to_test()
         if not path:
             _say(self.sound_hint, tr("set.study_sound_no_audio"), "warn")
             return
@@ -1001,17 +1017,35 @@ class SettingsPage(QWidget):
                 effect.setSource(QUrl.fromLocalFile(str(path)))
                 effect.setLoopCount(1)
                 effect.setVolume(0.6)
-                effect.play()
+                self._test_effect = effect
+                if effect.isLoaded():
+                    effect.play()
+                else:
+                    # A sample that is not decoded yet plays into nothing if it
+                    # is started now, which is how a wav could be silent.
+                    def _play_when_ready(status, effect=effect) -> None:
+                        if status == QSoundEffect.Status.Ready:
+                            try:
+                                effect.statusChanged.disconnect(_play_when_ready)
+                            except (RuntimeError, TypeError):  # pragma: no cover
+                                pass
+                            effect.play()
+
+                    effect.statusChanged.connect(_play_when_ready)
                 self._test_player = effect
             else:
                 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 
-                audio = QAudioOutput()
+                # The output has to outlive this method: it is what the player
+                # plays into, and a local one is collected the moment the
+                # method returns, leaving the player playing into nothing.
+                audio = QAudioOutput(self)
                 audio.setVolume(0.6)
-                player = QMediaPlayer()
+                player = QMediaPlayer(self)
                 player.setAudioOutput(audio)
                 player.setSource(QUrl.fromLocalFile(str(path)))
                 player.play()
+                self._test_audio = audio
                 self._test_player = player
         except Exception:  # noqa: BLE001 - no audio device, say it plainly
             self._test_player = None
@@ -1028,6 +1062,8 @@ class SettingsPage(QWidget):
             except Exception:  # noqa: BLE001
                 pass
             self._test_player = None
+        self._test_audio = None
+        self._test_effect = None
         self.sound_test.setText(tr("set.study_sound_test"))
         self.sound_hint.setText(tr("set.study_sound_hint"))
 

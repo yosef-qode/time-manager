@@ -7,14 +7,23 @@ is restarted mid-session must still enforce the session it is standing in the
 middle of, and a session that was missed because the machine was off must not
 invent a run that never happened.
 
-Four states, and every transition between them is where side effects happen:
+Five states, and every transition between them is where side effects happen:
 
-    IDLE --(its start time arrives)--> ACTIVE      reminder, allow-list on
+    IDLE --(its start time arrives)--> READY        the announcement, nothing on
+    READY --(he presses start)--> ACTIVE            full length from the press
     ACTIVE --(nobody there for a while)--> PAUSED   time stops, apps released
     PAUSED --(he is back)--> ACTIVE                 time resumes, allow-list on
     ACTIVE --(a Pomodoro break ends)--> WAITING     time stops, apps released
     WAITING --(he presses continue)--> ACTIVE       work starts full, list on
     ACTIVE --(its duration ends)--> IDLE            everything released
+
+READY is the sitting's own wait: its clock time has come, and nothing happens
+until he presses Start. The clock has not started, nothing is closed or
+covered, and the rain is quiet. It waits for as long as the sitting lasts; past
+that the sitting is spent and never started, exactly as a missed one was.
+
+A break is the other way round and stays that way: a work interval ending
+starts the break by itself, and a break ending waits for his press.
 
 PAUSED and WAITING are states, not gaps between states: both are audited, both
 are shown plainly, and in both the sitting's clock stands still. Nothing is
@@ -28,8 +37,8 @@ Pomodoro divides the sitting's own duration into work and break intervals, so
 breaks are counted inside the window, never added to it. Work behaves exactly
 as a session always did. A break releases the allow-list, stops the rain, and
 does not pause for being away, because a break is for leaving the desk. A work
-interval ending starts the break by itself; a break ending does not start
-work, because that direction is his to give.
+interval ending starts the break by itself; a break ending does not start work,
+because that direction is his to give.
 
 A run adopted after a restart does not re-remind: the reminder belongs to the
 moment the session starts, not to the moment the agent notices it.
@@ -70,6 +79,8 @@ log = logging.getLogger(__name__)
 
 class SessionPhase(str, Enum):
     IDLE = "IDLE"
+    #: Its clock time has come and it waits for his press. Nothing runs.
+    READY = "READY"
     ACTIVE = "ACTIVE"
     PAUSED = "PAUSED"
     WAITING = "WAITING"
@@ -97,6 +108,9 @@ class ActiveSession:
     waited_seconds: int = 0
     waiting: bool = False
     waiting_seconds: int = 0
+    #: The sitting's time has come and it has not begun: he has not pressed
+    #: Start. Nothing is running, nothing is closed, and the clock is at zero.
+    ready: bool = False
 
     @property
     def key(self) -> str:
@@ -114,6 +128,8 @@ class StudyTick:
     pause_started: bool = False
     resumed: bool = False
     waiting_started: bool = False
+    #: The sitting's clock time arrived this tick: the announcement goes out.
+    ready_started: bool = False
     to_close: tuple[ProcessInfo, ...] = ()
     protected: tuple[tuple[ProcessInfo, str], ...] = ()
     closed: tuple[int, ...] = ()
@@ -154,12 +170,22 @@ def _moment(value: str | None) -> datetime | None:
     return parsed if parsed.tzinfo is not None else parsed.astimezone()
 
 
-def _frozen(state: StudyPauseState, now: datetime) -> tuple[int, int, bool, int]:
+@dataclass(frozen=True)
+class Frozen:
+    """One sitting's frozen time at a moment, live amounts and totals."""
+
+    paused_now: int
+    waiting_now: int
+    waiting: bool
+    given_back: int
+
+
+def _frozen(state: StudyPauseState, now: datetime) -> Frozen:
     """One sitting's frozen time at `now`.
 
-    Returns (paused now, waiting now, waiting, given back): the two live
-    amounts, whether the wait is live, and the total the sitting has been given
-    back so far, stored plus live.
+    Both freezes give time back: an absence pause, and the wait after a break.
+    The totals already given back are stored; the live part of each is worked
+    out from the moment it began, so a restart changes nothing.
     """
     paused_since = _moment(state.paused_since)
     break_end = _moment(state.break_ends_at)
@@ -168,25 +194,41 @@ def _frozen(state: StudyPauseState, now: datetime) -> tuple[int, int, bool, int]
     waiting_now = max(0, int((now - break_end).total_seconds())) if waiting else 0
     given_back = (int(state.paused_seconds) + paused_now
                   + int(state.waited_seconds) + waiting_now)
-    return paused_now, waiting_now, waiting, given_back
+    return Frozen(paused_now=paused_now, waiting_now=waiting_now, waiting=waiting,
+                  given_back=given_back)
 
 
 def _active_item(session: StudySession, started: datetime,
-                 state: StudyPauseState, now: datetime) -> ActiveSession:
-    """One sitting as the caller sees it, with the clock already worked out."""
-    paused_now, waiting_now, waiting, given_back = _frozen(state, now)
-    elapsed = int((now - started).total_seconds()) - given_back
+                 state: StudyPauseState, now: datetime,
+                 *, ready: bool = False) -> ActiveSession:
+    """One sitting as the caller sees it, with the clock already worked out.
+
+    `ready` is the sitting whose time has come and that he has not started:
+    its clock has not begun, so it shows its whole length and no end it could
+    be held to. The end it shows is what it would be if he pressed now.
+    """
+    frozen = _frozen(state, now)
+    if ready:
+        return ActiveSession(
+            session=session,
+            started=started,
+            ends=now + timedelta(seconds=session.duration_seconds),
+            elapsed_seconds=0,
+            remaining_seconds=session.duration_seconds,
+            ready=True,
+        )
+    elapsed = int((now - started).total_seconds()) - frozen.given_back
     return ActiveSession(
         session=session,
         started=started,
-        ends=started + timedelta(seconds=session.duration_seconds + given_back),
+        ends=started + timedelta(seconds=session.duration_seconds + frozen.given_back),
         elapsed_seconds=max(0, elapsed),
         remaining_seconds=max(0, session.duration_seconds - elapsed),
-        paused_seconds=int(state.paused_seconds) + paused_now,
+        paused_seconds=int(state.paused_seconds) + frozen.paused_now,
         paused=state.paused_since is not None,
-        waited_seconds=int(state.waited_seconds) + waiting_now,
-        waiting=waiting,
-        waiting_seconds=waiting_now,
+        waited_seconds=int(state.waited_seconds) + frozen.waiting_now,
+        waiting=frozen.waiting,
+        waiting_seconds=frozen.waiting_now,
     )
 
 
@@ -208,6 +250,12 @@ def active_session(
     behaviour asked for: a sitting that is paused or waiting never fights the
     sitting that starts after it, and the answer is stable from tick to tick.
 
+    A sitting only runs once he has pressed Start, so the moment it began is
+    the stored press, never its scheduled time. A sitting whose clock time has
+    come and that has no press is READY: it is the current sitting, and it is
+    holding, but nothing about it is running. It holds for as long as the
+    sitting lasts; past that it was never started, and the day moves on.
+
     `sequential` hands the question to the day's queue instead: each sitting
     begins when its turn comes and keeps its full length from that moment, so
     only one sitting can ever be the current one.
@@ -218,18 +266,27 @@ def active_session(
     states = states or {}
     running: list[ActiveSession] = []
     frozen: list[ActiveSession] = []
+    ready: list[ActiveSession] = []
     for session in sessions:
         if not session.enabled or session.date != today:
             continue
-        started = _start_moment(session)
-        if started > now:
+        scheduled = _start_moment(session)
+        if scheduled > now:
             continue
         state = states.get(session_key(session), StudyPauseState())
-        item = _active_item(session, started, state, now)
+        pressed = _moment(state.started_at)
+        if pressed is None:
+            window_end = scheduled + timedelta(seconds=session.duration_seconds)
+            if now >= window_end:
+                # Its whole window came and went without a press: it never ran.
+                continue
+            ready.append(_active_item(session, scheduled, state, now, ready=True))
+            continue
+        item = _active_item(session, pressed, state, now)
         if item.remaining_seconds <= 0:
             continue
         (frozen if (item.paused or item.waiting) else running).append(item)
-    group = running or frozen
+    group = running or frozen or ready
     if not group:
         return None
     group.sort(key=lambda item: (item.started, item.session.id or 0))
@@ -241,9 +298,10 @@ class SequenceSlot:
     """One sitting as the day's queue places it.
 
     `starts` is when it actually begins: its own clock time, or later when the
-    sitting before it overran. `begun` says it has actually started, so a
-    sitting the queue has reached but not begun is waiting, not missed; `done`
-    says its time is spent; `reached` says its turn has come.
+    sitting before it overran, and for a sitting he has begun, the moment he
+    pressed. `begun` says he has pressed Start; `ready` says the queue has
+    reached it and it is holding for that press; `done` says its time is spent,
+    whether it ran or was never started; `reached` says its turn has come.
     """
 
     session: StudySession
@@ -253,6 +311,7 @@ class SequenceSlot:
     reached: bool
     done: bool
     skipped: bool = False
+    ready: bool = False
 
 
 def _day_sessions(sessions: list[StudySession], now: datetime,
@@ -284,14 +343,17 @@ def day_chain(sessions: list[StudySession], now: datetime,
               states: dict[str, StudyPauseState] | None = None) -> list[SequenceSlot]:
     """Today's sittings as a queue: when each really starts and really ends.
 
-    A sitting with a recorded start keeps it, which is what survives a restart.
-    One the queue has reached but never began starts now and keeps its whole
-    length; the clock moving on takes nothing off it. One the queue has not
-    reached waits for the sitting before it, and for its own clock time if that
-    is later - the queue only ever delays a sitting, never brings it forward.
+    A sitting with a recorded start keeps it: the press is what survives a
+    restart, and the sitting's whole length counts from it. One the queue has
+    reached and he has not begun holds its own window - its turn, its length,
+    nothing running - and the queue waits for it until that window is spent.
+    One the queue has not reached waits for the sitting before it, and for its
+    own clock time if that is later: the queue only ever delays a sitting,
+    never brings it forward.
 
-    Time a sitting gave back (an absence pause, a wait at «كمل») lengthens the
-    sitting and therefore pushes everything after it, which is the point.
+    Time a sitting gave back (an absence pause, a wait at «كمل», a break
+    waiting to be started) lengthens the sitting and therefore pushes
+    everything after it, which is the point.
     """
     states = states or {}
     slots: list[SequenceSlot] = []
@@ -318,15 +380,18 @@ def day_chain(sessions: list[StudySession], now: datetime,
             continue
         if begun:
             starts = recorded
-        elif reached:
-            starts = now
         else:
+            # Not begun: it keeps its place in the queue at its own window.
+            # `now` would move the estimate every tick and push the rest of
+            # the day back for as long as he does not press.
             starts = earliest
-        given_back = _frozen(state, now)[3] if begun else 0
+        given_back = _frozen(state, now).given_back if begun else 0
         ends = starts + timedelta(seconds=session.duration_seconds + given_back)
-        done = begun and ends <= now
+        done = ends <= now
+        ready = reached and not begun and not done
         slots.append(SequenceSlot(session=session, starts=starts, ends=ends,
-                                  begun=begun, reached=reached, done=done))
+                                  begun=begun, reached=reached, done=done,
+                                  ready=ready))
         # The chain rolls forward for every sitting, begun or not: a sitting the
         # queue has not reached is still placed after the one before it, so the
         # estimates for the rest of the day move with the queue instead of
@@ -337,13 +402,20 @@ def day_chain(sessions: list[StudySession], now: datetime,
 
 def sequence_session(sessions: list[StudySession], now: datetime,
                      states: dict[str, StudyPauseState] | None = None) -> ActiveSession | None:
-    """The sitting the queue has reached at `now`, or None."""
+    """The sitting the queue is on at `now`, or None.
+
+    The queue is on one sitting: the one he is doing, or the one whose turn has
+    come and that is holding for his press.
+    """
     states = states or {}
     for slot in day_chain(sessions, now, states):
-        if not slot.begun or slot.done:
+        if slot.done:
+            continue
+        if not slot.begun and not slot.ready:
             continue
         state = states.get(session_key(slot.session), StudyPauseState())
-        return _active_item(slot.session, slot.starts, state, now)
+        return _active_item(slot.session, slot.starts, state, now,
+                            ready=not slot.begun)
     return None
 
 
@@ -385,7 +457,7 @@ def sequence_next(sessions: list[StudySession], now: datetime,
     """
     states = states or {}
     for slot in day_chain(sessions, now, states):
-        if slot.done or slot.begun:
+        if slot.done or slot.begun or slot.ready:
             continue
         return ActiveSession(
             session=slot.session,
@@ -533,8 +605,12 @@ class StudySessionMachine:
         )
 
     def interval(self, active: ActiveSession) -> PomodoroInterval | None:
-        """The interval running now. A waiting sitting is between intervals."""
-        if active.waiting:
+        """The interval running now.
+
+        A sitting waiting for its press, and one waiting at «كمل», are both
+        between intervals: neither is spending time.
+        """
+        if active.waiting or active.ready:
             return None
         return interval_at(
             active.elapsed_seconds, self.pomodoro_config(),
@@ -583,6 +659,47 @@ class StudySessionMachine:
             self._note_block(None)
         return True
 
+    # ------------------------------------------------------------- the press
+    def press(self) -> bool:
+        """The one button he presses, whatever the sitting is waiting for.
+
+        Start for a sitting whose time has come, continue for a break that is
+        over. One control on the screen, one call, and the sitting's own state
+        decides what it means.
+        """
+        active = self.current()
+        if active is None:
+            return False
+        if active.ready:
+            return self.start_session()
+        if active.waiting:
+            return self.resume_break()
+        return False
+
+    def start_session(self, now: datetime | None = None) -> bool:
+        """He pressed Start: the sitting begins now and keeps its full length.
+
+        The press is the only thing that starts a sitting, and the moment is
+        stored, so a restart comes back to the same clock and a sitting he
+        never started never runs.
+        """
+        active = self.current()
+        if active is None or not active.ready:
+            return False
+        state = self._db.get_study_state(active.key)
+        if state.started_at:
+            return False
+        now = now or self._clock.local_now().astimezone().replace(microsecond=0)
+        self._db.set_study_state(active.key, replace(
+            state, started_at=now.isoformat(), seen_at=now.isoformat()))
+        self._audit("STUDY_SESSION_STARTED", "info",
+                    f"{active.key} at {now:%H:%M} for "
+                    f"{active.session.duration_seconds}s, "
+                    f"allowed: {', '.join(active.session.allowed_apps) or 'nothing'}")
+        self._last_interval = None
+        self._waiting_announced = False
+        return True
+
     # -------------------------------------------------------------- the wait
     def resume_break(self) -> bool:
         """He pressed continue: the wait becomes counted, work starts full.
@@ -615,7 +732,6 @@ class StudySessionMachine:
         sequential = self.sequential()
         if sequential:
             self._absorb_gap(now)
-            self._stamp_sequence_start(now)
         active = active_session(self.sessions(), now, self.states(), sequential=sequential)
         previous_phase = self._phase
         previous_key = self._key
@@ -625,6 +741,7 @@ class StudySessionMachine:
         pause_started = False
         resumed = False
         waiting_started = False
+        ready_started = False
 
         if active is None:
             if previous_phase is not None and previous_phase is not SessionPhase.IDLE:
@@ -663,19 +780,24 @@ class StudySessionMachine:
                 # that the sitting ran, and dropping it would put the sitting
                 # back in front of the queue.
                 self._abandon_frozen_time(previous_key)
-        if previous_phase is None or previous_phase is SessionPhase.IDLE:
-            started_now = True
-            self._audit(
-                "STUDY_SESSION_STARTED", "info",
-                f"{active.key} for {active.session.duration_seconds}s, "
-                f"allowed: {', '.join(active.session.allowed_apps) or 'nothing'}",
-            )
-            # Adopted mid-session (agent restarted) means no reminder: the
-            # moment it started has passed.
-            if previous_phase is None and active.elapsed_seconds > 60:
-                started_now = False
-            if started_now:
+        if active.ready:
+            # Its clock time has come and he has not pressed Start: the
+            # announcement goes out once, and then nothing happens at all.
+            watched = (previous_phase is not None
+                       and previous_phase is not SessionPhase.READY)
+            # A machine that starts this late never saw the moment arrive, so
+            # it says nothing: the announcement belongs to the moment, not to
+            # the agent noticing it.
+            fresh = (now - active.started).total_seconds() <= self.READY_ANNOUNCE_SECONDS
+            if watched or (previous_phase is None and fresh):
+                ready_started = True
+                self._audit("STUDY_SESSION_READY", "info",
+                            f"{active.key}: waiting for him to press start")
                 self._remind(active)
+        elif previous_phase is SessionPhase.READY and previous_key == active.key:
+            # He pressed Start between ticks: the sitting is running now. The
+            # press wrote the audit row and the start moment itself.
+            started_now = True
 
         self._key = active.key
 
@@ -688,8 +810,11 @@ class StudySessionMachine:
         interval = self.interval(active)
         pause_after = self.pause_after_seconds()
 
+        # --- the sitting's own wait: nothing happens at all ---------------
+        if active.ready:
+            self._away_seconds = 0.0
         # --- the wait: frozen, and ended only by him -----------------------
-        if active.waiting:
+        elif active.waiting:
             if previous_phase is not SessionPhase.WAITING or not self._waiting_announced:
                 waiting_started = previous_phase is not SessionPhase.WAITING
                 self._enter_wait(active, previous_phase)
@@ -737,7 +862,9 @@ class StudySessionMachine:
                 # He is back: the next quiet stretch earns its own question.
                 self._quiet_asked = False
 
-        if active.waiting:
+        if active.ready:
+            phase = SessionPhase.READY
+        elif active.waiting:
             phase = SessionPhase.WAITING
         elif active.paused or pause_started:
             phase = SessionPhase.PAUSED
@@ -762,7 +889,7 @@ class StudySessionMachine:
         protected: tuple[tuple[ProcessInfo, str], ...] = ()
         block: BlockTarget | None = None
         on_break = interval is not None and not interval.is_work
-        enforcing = not active.waiting and not on_break
+        enforcing = not active.waiting and not on_break and not active.ready
         if enforcing:
             decision = self._policy.decide(
                 snapshot, allowed_apps=active.session.allowed_apps
@@ -812,6 +939,7 @@ class StudySessionMachine:
             pause_started=pause_started,
             resumed=resumed,
             waiting_started=waiting_started,
+            ready_started=ready_started,
             to_close=to_close,
             protected=protected,
             closed=tuple(closed),
@@ -825,6 +953,10 @@ class StudySessionMachine:
     #: A gap between ticks longer than this is not a busy machine: the agent was
     #: not running, or the machine slept. That time is not study time.
     GAP_SECONDS = 30
+
+    #: How late a machine may start and still announce a sitting's wait. Past
+    #: this the moment has gone: he was not looking at the screen either.
+    READY_ANNOUNCE_SECONDS = 60
 
     def _absorb_gap(self, now: datetime) -> None:
         """Give back the time the agent spent not running, or asleep.
@@ -869,31 +1001,6 @@ class StudySessionMachine:
             return
         now = self._clock.local_now().astimezone().replace(microsecond=0)
         self._db.set_study_state(key, replace(state, seen_at=now.isoformat()))
-
-    def _stamp_sequence_start(self, now: datetime) -> None:
-        """Record the moment the queue's next sitting actually began.
-
-        The first sitting the queue has reached and that has no recorded start
-        is the one running now: its start is this tick. Writing it once is what
-        gives the sitting its full length, and what lets a restart in the
-        middle of the day come back to the same clock instead of restarting it.
-        """
-        states = self.states()
-        for slot in day_chain(self.sessions(), now, states):
-            key = session_key(slot.session)
-            state = states.get(key)
-            if state is not None and (state.started_at or state.skipped_at):
-                continue
-            if not slot.reached:
-                return
-            self._db.set_study_state(
-                key, replace(state or StudyPauseState(),
-                             started_at=slot.starts.replace(microsecond=0).isoformat(),
-                             seen_at=now.replace(microsecond=0).isoformat()),
-            )
-            self._audit("STUDY_SESSION_SEQUENCE_START", "info",
-                        f"{key}: began at {slot.starts.strftime('%H:%M')} in the queue")
-            return
 
     def _classify(self, active: ActiveSession, snapshot: SystemSnapshot) -> StudyActivity:
         return classify(

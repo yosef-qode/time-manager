@@ -133,13 +133,21 @@ def audit_kinds(db):
     return [row["kind"] for row in db.list_audit(limit=50)]
 
 
+def start(runner, snap=None):
+    """The sitting's time has come: he presses Start, as he now must."""
+    snap = snap or present()
+    runner.tick(snap)
+    assert runner.start_session() is True
+    return runner.tick(snap)
+
+
 # ------------------------------------------------------------------- pauses
 def test_away_long_enough_pauses_and_the_time_stops(db):
     db.add_study_session(session())
     clock = FakeClock(datetime(2026, 12, 21, 16, 0))
     runner = machine(db, clock)
 
-    first = runner.tick(present())
+    first = start(runner)
     assert first.active is not None and first.active.remaining_seconds == 3600
 
     clock.advance(60)
@@ -165,7 +173,7 @@ def test_short_absence_never_pauses(db):
     db.add_study_session(session())
     clock = FakeClock(datetime(2026, 12, 21, 16, 0))
     runner = machine(db, clock)
-    runner.tick(present())
+    start(runner)
     clock.advance(60)
     tick = runner.tick(away())  # one minute away, threshold is two
     assert tick.pause_started is False
@@ -177,7 +185,7 @@ def test_zero_turns_the_pause_off(db):
     db.set_setting("study_away_pause_seconds", 0)
     clock = FakeClock(datetime(2026, 12, 21, 16, 0))
     runner = machine(db, clock)
-    runner.tick(present())
+    start(runner)
     clock.advance(3600)
     tick = runner.tick(away())
     assert tick.pause_started is False
@@ -189,7 +197,7 @@ def test_a_paused_session_closes_nothing_while_he_is_gone(db):
     clock = FakeClock(datetime(2026, 12, 21, 16, 0))
     controller = FakeController()
     runner = machine(db, clock, controller=controller)
-    runner.tick(present())
+    start(runner)
     clock.advance(130)
     runner.tick(away())
     controller.close_requests.clear()
@@ -205,7 +213,7 @@ def test_coming_back_resumes_without_a_click(db):
     clock = FakeClock(datetime(2026, 12, 21, 16, 0))
     controller = FakeController()
     runner = machine(db, clock, controller=controller)
-    runner.tick(present())
+    start(runner)
     clock.advance(60)
     runner.tick(present())
     clock.advance(130)
@@ -230,7 +238,11 @@ def test_the_pause_survives_a_restart(db):
     db.add_study_session(session())
     key = session_key(session())
     clock = FakeClock(datetime(2026, 12, 21, 16, 10))
-    db.set_study_state(key, StudyPauseState(paused_since=clock.local_now().isoformat()))
+    # It began at 16:00 - a press, not the clock time - and paused ten
+    # minutes in with ten minutes spent.
+    db.set_study_state(key, StudyPauseState(
+        started_at=datetime(2026, 12, 21, 16, 0).astimezone().isoformat(),
+        paused_since=clock.local_now().isoformat()))
     db.set_study_activity(key, {"active_seconds": 600, "passive_seconds": 0,
                                 "away_seconds": 0})
 
@@ -247,6 +259,7 @@ def test_normal_session_still_blocks_exactly_as_before(db):
     clock = FakeClock(datetime(2026, 12, 21, 16, 0))
     controller = FakeController()
     runner = machine(db, clock, controller=controller)
+    start(runner)
     tick = runner.tick(away())  # away from the first second, no pause allowed yet
     assert tick.active is not None and tick.active.paused is False
     assert controller.close_requests == [10]
@@ -254,31 +267,33 @@ def test_normal_session_still_blocks_exactly_as_before(db):
 
 
 # ---------------------------------------------------------------- successor
-def test_a_new_sitting_takes_over_from_a_paused_one(db):
+def test_a_paused_sitting_keeps_the_screen_and_the_next_one_waits(db):
+    """Nothing takes over by itself any more: the next sitting's turn comes,
+    and it holds there until the paused one is finished or he presses."""
     db.add_study_session(session())                                   # 16:00-17:00
     db.add_study_session(session(start_time="16:30", duration_seconds=1800,
                                  name="منطق · صفحة 22 لصفحة 30"))
     clock = FakeClock(datetime(2026, 12, 21, 16, 0))
     runner = machine(db, clock)
-    runner.tick(present())
+    start(runner)
     clock.advance(120)
     runner.tick(away())
     assert db.get_study_state(session_key(session())).paused_since is not None
 
-    clock.advance(1800)  # 16:32, the second sitting is running
-    tick = runner.tick(present())
-    assert tick.active is not None and tick.active.session.start_time == "16:30"
-    assert tick.active.paused is False
-    # The paused sitting steps aside instead of fighting for the allow-list.
-    assert db.get_study_state(session_key(session())) == StudyPauseState()
-    assert "STUDY_SESSION_SUPERSEDED" in audit_kinds(db)
+    clock.advance(1800)  # 16:32, the second sitting's own time
+    tick = runner.tick(away())
+    # The paused sitting is still the one on the screen, and its clock has not
+    # moved; the second one has not started by itself.
+    assert tick.active is not None and tick.active.session.start_time == "16:00"
+    assert tick.active.paused is True
+    assert "STUDY_SESSION_SUPERSEDED" not in audit_kinds(db)
 
 
 def test_a_paused_sitting_still_counts_as_todays(db):
     db.add_study_session(session())
     clock = FakeClock(datetime(2026, 12, 21, 16, 20))
     runner = machine(db, clock)
-    runner.tick(present())
+    start(runner)
     clock.advance(120)
     runner.tick(away())
 
@@ -340,6 +355,7 @@ def test_a_break_releases_the_allow_list_and_says_so(db):
     notifier = RecordingNotifier()
     runner = machine(db, clock, notifier, controller)
 
+    start(runner)
     work = runner.tick(away())
     assert work.pomodoro is not None and work.pomodoro.kind is IntervalKind.WORK
     assert controller.close_requests == [10]
@@ -376,7 +392,7 @@ def test_a_break_does_not_pause_for_being_away(db):
     db.add_study_session(session())
     clock = FakeClock(datetime(2026, 12, 21, 16, 0))
     runner = machine(db, clock)
-    runner.tick(present())
+    start(runner)
     clock.advance(1500)
     runner.tick(away())  # on a break
     clock.advance(240)
@@ -390,7 +406,7 @@ def test_a_pause_inside_work_freezes_the_interval(db):
     db.add_study_session(session())
     clock = FakeClock(datetime(2026, 12, 21, 16, 0))
     runner = machine(db, clock)
-    runner.tick(present())
+    start(runner)
     clock.advance(300)  # 16:05, five minutes into the first work interval
     runner.tick(present())
     clock.advance(130)
@@ -406,8 +422,10 @@ def test_a_pause_inside_work_freezes_the_interval(db):
 
 def test_the_screen_shows_the_split_and_the_interval(db):
     db.add_study_session(session())
-    clock = FakeClock(datetime(2026, 12, 21, 16, 10))
+    clock = FakeClock(datetime(2026, 12, 21, 16, 0))
     runner = machine(db, clock)
+    start(runner)
+    clock.advance(600)  # 16:10, ten minutes into the first work interval
     runner.tick(present())
 
     from app.service import _session_payload
@@ -448,7 +466,7 @@ def test_the_runner_asks_before_it_takes_the_time_away(db):
     asked: list[int] = []
     runner.quiet_asker = lambda active, quiet: asked.append(quiet)
 
-    runner.tick(present())
+    start(runner)
     clock.advance(60)
     runner.tick(present())
     clock.advance(610)
@@ -473,7 +491,7 @@ def test_coming_back_earns_a_fresh_question(db):
     asked: list[int] = []
     runner.quiet_asker = lambda active, quiet: asked.append(quiet)
 
-    runner.tick(present())
+    start(runner)
     clock.advance(60)
     runner.tick(present())
     clock.advance(610)
@@ -491,7 +509,7 @@ def test_answering_yes_gives_the_sitting_its_time_back(db):
     db.add_study_session(session())
     clock = FakeClock(datetime(2026, 12, 21, 16, 0))
     runner = machine(db, clock, away_seconds=600)
-    runner.tick(present())
+    start(runner)
     clock.advance(60)
     runner.tick(present())
     clock.advance(610)
@@ -505,7 +523,7 @@ def test_answering_no_pauses_where_it_stands(db):
     db.add_study_session(session())
     clock = FakeClock(datetime(2026, 12, 21, 16, 0))
     runner = machine(db, clock, away_seconds=600)
-    runner.tick(present())
+    start(runner)
     clock.advance(60)
     runner.tick(present())
     assert runner.quiet_answered(keep_going=False) is True

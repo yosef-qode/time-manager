@@ -335,12 +335,12 @@ class StudyPauseState:
 
     `paused_seconds` and `waited_seconds` are the totals already given back.
 
-    `started_at` is when the sitting actually began, and it is only written
-    when sessions run in sequence: there a sitting is not anchored to its
-    scheduled time any more, so the start has to be stored rather than read
-    off the clock, or a restart in the middle of the day would restart the
-    sitting with its full length. A sitting with no recorded start has not
-    begun, which is also how the sequence knows which sitting is next.
+    `started_at` is when the sitting actually began: the moment he pressed
+    Start, never its scheduled time. Every sitting now waits for that press, so
+    a sitting with no recorded start has not begun, whatever the clock says -
+    that is how the wait is told apart from a run, how a restart comes back to
+    the same clock instead of restarting the sitting with its full length, and
+    how a sitting he never started is known to have never run.
 
     `skipped_at` is when he decided not to do this sitting. It is not a
     deletion: the sitting stays in the plan, its time is simply spent, and the

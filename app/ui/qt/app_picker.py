@@ -76,6 +76,8 @@ class FlowLayout(QLayout):
     def minimumSize(self) -> QSize:  # noqa: N802 - Qt's own name
         size = QSize()
         for item in self._items:
+            if item.isEmpty():
+                continue
             size = size.expandedTo(item.minimumSize())
         margins = self.contentsMargins()
         return size + QSize(margins.left() + margins.right(),
@@ -87,6 +89,10 @@ class FlowLayout(QLayout):
                              -margins.right(), -margins.bottom())
         x, y, line_height = area.x(), area.y(), 0
         for item in self._items:
+            if item.isEmpty():
+                # A chip parked in the pool while its app is not allowed: it
+                # keeps its place in the pool, not in the row.
+                continue
             hint = item.sizeHint()
             if x + hint.width() > area.right() + 1 and line_height > 0:
                 x = area.x()
@@ -122,6 +128,41 @@ def running_choices(icons: IconCache | None = None) -> list[tuple[str, str, QIco
     return out
 
 
+class _AppChip(QPushButton):
+    """One allowed app: its name, its icon, and one click to drop it.
+
+    A chip is configured and reused, never thrown away: removing one from the
+    row and deleting it while it is still a child of the row's layout left Qt
+    holding a layout item for a destroyed widget, and the next event loop
+    crashed on it. A pool of chips costs less than a rebuild anyway.
+    """
+
+    def __init__(self, on_remove) -> None:
+        super().__init__()
+        self.setObjectName("Chip")
+        self.setProperty("role", "muted")
+        self.setCursor(Qt.PointingHandCursor)
+        self._on_remove = on_remove
+        self._app = ""
+        self.clicked.connect(self._clicked)
+
+    @property
+    def app(self) -> str:
+        return self._app
+
+    def set_app(self, executable: str, icon: QIcon | None) -> None:
+        self._app = executable
+        self.setText(f"{executable}  ×")
+        self.setToolTip(tr("study.apps_remove", app=executable))
+        self.setIcon(icon or QIcon())
+        if icon is not None:
+            self.setIconSize(QSize(16, 16))
+
+    def _clicked(self) -> None:
+        if self._app:
+            self._on_remove(self._app)
+
+
 class AppChips(QWidget):
     """The allowed apps: chips, a picker, and a typed fallback."""
 
@@ -131,6 +172,9 @@ class AppChips(QWidget):
         super().__init__(parent)
         self._icons = IconCache()
         self._values: list[str] = []
+        #: Every chip widget ever built for this field, and the ones on show.
+        self._pool: list[_AppChip] = []
+        self._shown: list[_AppChip] = []
         for item in executables:
             self._remember(str(item))
 
@@ -205,13 +249,22 @@ class AppChips(QWidget):
 
     # ------------------------------------------------------------------- ui
     def _rebuild(self) -> None:
-        while self.chip_row.count():
-            item = self.chip_row.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
-        for executable in self._values:
-            self.chip_row.addWidget(self._chip(executable))
+        """Draw the allowed apps, reusing the chips that are already there.
+
+        Adding or removing an app configures a chip and parks the rest; no
+        widget is created or destroyed by a change, so a chip can never be
+        deleted out from under the layout that is holding it.
+        """
+        while len(self._pool) < len(self._values):
+            chip = _AppChip(self.remove)
+            self._pool.append(chip)
+            self.chip_row.addWidget(chip)
+        for chip, executable in zip(self._pool, self._values):
+            chip.set_app(executable, self._icon(executable))
+            chip.setVisible(True)
+        for chip in self._pool[len(self._values):]:
+            chip.setVisible(False)
+        self._shown = self._pool[:len(self._values)]
         self.empty_label.setVisible(not self._values)
         self.chip_row.invalidate()
         self.updateGeometry()
@@ -219,16 +272,18 @@ class AppChips(QWidget):
 
     def chip(self, executable: str):
         """The chip for one allowed app, or None when it is not allowed."""
-        name = normalize_executable(executable)
-        for widget in self.chip_widgets():
-            if widget.property("app") == name:
+        try:
+            name = normalize_executable(executable)
+        except ValueError:
+            return None
+        for widget in self._shown:
+            if widget.app == name:
                 return widget
         return None
 
     def chip_widgets(self) -> list:
-        """The chips in the order they are drawn."""
-        return [self.chip_row.itemAt(index).widget()
-                for index in range(self.chip_row.count())]
+        """The chips on show, in the order they are drawn."""
+        return list(self._shown)
 
     def _fit_height(self) -> None:
         """Ask the wrapping layout how tall it is at this width.
@@ -246,23 +301,14 @@ class AppChips(QWidget):
         super().resizeEvent(event)
         self._fit_height()
 
-    def _chip(self, executable: str) -> QWidget:
-        """One allowed app: its name, and one click to drop it."""
-        chip = QPushButton(f"{executable}  ×")
-        chip.setObjectName("Chip")
-        chip.setProperty("app", executable.lower())
-        chip.setProperty("role", "muted")
-        chip.setCursor(Qt.PointingHandCursor)
-        chip.setToolTip(tr("study.apps_remove", app=executable))
-        chip.clicked.connect(lambda _checked=False, name=executable: self.remove(name))
+    def _icon(self, executable: str) -> QIcon | None:
+        """The app's own icon, read once and cached in the profile."""
         path = resolve_executable(executable, running_executable_paths())
-        if path:
-            key = executable_icon_key(path, executable)
-            pixmap = self._icons.get(key) or self._icons.store_executable(key, path)
-            if pixmap is not None:
-                chip.setIcon(QIcon(pixmap))
-                chip.setIconSize(QSize(16, 16))
-        return chip
+        if not path:
+            return None
+        key = executable_icon_key(path, executable)
+        pixmap = self._icons.get(key) or self._icons.store_executable(key, path)
+        return QIcon(pixmap) if pixmap is not None else None
 
     def _pick(self, action, executable: str, on: bool) -> None:
         """A tick in the popup adds the app; clearing it drops the app."""

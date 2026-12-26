@@ -96,6 +96,7 @@ class SessionRowWidget(QFrame):
         self._session_id: int | None = None
         self._paused = False
         self._waiting = False
+        self._ready = False
         self._edited = False
         self._not_started = False
         self._scheduled_label = ""
@@ -114,6 +115,7 @@ class SessionRowWidget(QFrame):
         self.focus_label.setToolTip(tr("study.focus_note"))
         self._paused = bool(row.paused)
         self._waiting = bool(row.waiting)
+        self._ready = bool(row.ready)
         self._edited = bool(row.edited)
         self._not_started = bool(row.not_started)
         self.edited_chip.setVisible(self._edited)
@@ -168,6 +170,8 @@ class SessionRowWidget(QFrame):
     def _chip_text(self) -> str:
         if self._not_started:
             return tr("study.not_started_short")
+        if self._ready:
+            return tr("study.ready_short")
         if self._waiting:
             return tr("study.waiting_short")
         if self._paused:
@@ -196,6 +200,7 @@ class IntervalRing(QWidget):
     instead: the sitting does not resume, and nothing is closed, until he does.
     """
 
+    #: He pressed the ring: start the sitting, start the break, or continue.
     continue_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -228,6 +233,10 @@ class IntervalRing(QWidget):
     @property
     def length(self) -> int:
         return self._length
+
+    @property
+    def name(self) -> str:
+        return self._name
 
     def sizeHint(self):  # noqa: N802 - Qt's name
         from PySide6.QtCore import QSize
@@ -389,6 +398,14 @@ class SessionsPage(QWidget):
             self.ring.setVisible(False)
             self._ring_kind = ""
             return
+        if active.get("ready"):
+            # Its time has come and nothing is running: the ring offers the
+            # press and shows no time, because no time is passing.
+            self.ring.set_state(remaining=0, length=0, waiting=True, name="",
+                                action=tr("study.start"))
+            self._ring_kind = "ready"
+            self.ring.setVisible(True)
+            return
         if active.get("waiting"):
             self.ring.set_state(remaining=0, length=0, waiting=True, name="",
                                 action=tr("study.continue"))
@@ -471,6 +488,9 @@ class SessionsPage(QWidget):
         if kind == "wait":
             self.ring.set_state(remaining=0, length=0, waiting=True, name="",
                                 action=tr("study.continue"))
+        elif kind == "ready":
+            self.ring.set_state(remaining=0, length=0, waiting=True, name="",
+                                action=tr("study.start"))
         elif kind:
             self.ring.set_state(remaining=self.ring.remaining, length=self.ring.length,
                                 waiting=False, name=self._ring_name(kind))

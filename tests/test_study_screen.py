@@ -264,10 +264,20 @@ def test_the_status_surface_reports_the_running_sitting(tmp_path):
             allowed_apps=("timemanagertray.exe",),
         ))
         snapshot = service.snapshot()
+        # Its time has come and nobody has pressed: the sitting is on the
+        # screen, waiting, with its whole length and nothing spent.
         assert snapshot.study_active is not None
         assert snapshot.study_active["subject"] == "منطق"
-        assert snapshot.study_active["remaining_seconds"] == 1800
+        assert snapshot.study_active["ready"] is True
+        assert snapshot.study_active["started_at"] is None
+        assert snapshot.study_active["remaining_seconds"] == 3600
         assert snapshot.study_next is None
+
+        # He presses Start at 16:30: the sitting runs from that moment.
+        assert service.press_study() is True
+        running = service.snapshot().study_active
+        assert running["ready"] is False
+        assert running["remaining_seconds"] == 3600
         view = viewmodel.sessions_view(snapshot, dt(2026, 12, 21, 16, 30).astimezone())
         assert view.today[0].active is True
         assert view.banner
