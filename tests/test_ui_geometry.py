@@ -14,6 +14,21 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 LONG = "timemanagertray.exe"
+
+
+def _drop(window, qapp) -> None:
+    """Close a window and let it go: a closed one still owns its workers.
+
+    `processEvents()` alone does not run deferred deletes, so the window (and
+    its two favicon threads) would outlive the test that built it.
+    """
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    window.close()
+    window.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    qapp.processEvents()
+
 VERY_LONG = "averyveryverylongexecutablenameforachip.exe"
 
 
@@ -167,7 +182,7 @@ def test_the_main_window_is_centred_and_inside_the_screen(qapp, tmp_path):
                                                            available)
         assert abs(window.frameGeometry().center().x() - available.center().x()) <= 2
         assert abs(window.frameGeometry().center().y() - available.center().y()) <= 2
-        window.close()
+        _drop(window, qapp)
     finally:
         service.stop(backup=False)
 
@@ -187,7 +202,7 @@ def test_a_size_remembered_from_a_bigger_screen_still_fits(qapp, tmp_path):
             "window_geometry",
             bytes(first.saveGeometry().toBase64()).decode("ascii"),
         )
-        first.close()
+        _drop(first, qapp)
 
         window = MainWindow(service, tray=None)
         window.show()
@@ -198,7 +213,7 @@ def test_a_size_remembered_from_a_bigger_screen_still_fits(qapp, tmp_path):
         assert window.height() <= available.height()
         # Centred, not where the stored geometry put it.
         assert abs(window.frameGeometry().center().x() - available.center().x()) <= 2
-        window.close()
+        _drop(window, qapp)
     finally:
         service.stop(backup=False)
 

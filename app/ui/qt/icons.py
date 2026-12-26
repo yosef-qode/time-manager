@@ -342,6 +342,7 @@ class FaviconFetcher:
         self._inflight: set[str] = set()
         self._seen: set[str] = set()
         self._lock = threading.Lock()
+        self._stopped = False
         self._threads = [
             threading.Thread(target=self._work, name=f"favicon-{index}", daemon=True)
             for index in range(2)
@@ -349,9 +350,30 @@ class FaviconFetcher:
         for thread in self._threads:
             thread.start()
 
+    def stop(self, timeout: float = 1.0) -> None:
+        """Stop the workers and let them go.
+
+        They are daemons blocked on a queue, so a run that builds a window and
+        walks away leaves two live threads behind for every window it built.
+        On 26 Dec that was 98 threads by the end of the suite, and the run died
+        in a native crash. Idempotent, and safe to call from a destroyed
+        signal: nothing here touches Qt.
+        """
+        with self._lock:
+            if self._stopped:
+                return
+            self._stopped = True
+        for _ in self._threads:
+            self._queue.put(None)
+        for thread in self._threads:
+            thread.join(timeout)
+        self._threads = []
+
     # ------------------------------------------------------------------ api
     def request(self, key: str, domain: str) -> None:
         """Ask for one site's icon, at most once per run per target."""
+        if self._stopped:
+            return
         domain = (domain or "").strip().lower()
         if not domain or "." not in domain:
             return
@@ -383,7 +405,10 @@ class FaviconFetcher:
     # -------------------------------------------------------------- workers
     def _work(self) -> None:
         while True:
-            key, domain = self._queue.get()
+            item = self._queue.get()
+            if item is None:      # stop(): the worker's turn is over
+                return
+            key, domain = item
             data = b""
             try:
                 data = self._download(domain)

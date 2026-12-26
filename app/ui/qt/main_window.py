@@ -434,6 +434,14 @@ class MainWindow(QMainWindow):
         # No third-party favicon service is involved, so the list of watched
         # sites never leaves this machine.
         self.favicons = FaviconFetcher(self.icons)
+        # Two worker threads per window, and a window that is closed and
+        # dropped must take them with it: a suite that builds windows used to
+        # end with a hundred of them alive, which is the state the 1.8.15
+        # ubuntu run crashed in.
+        # A closure over the fetcher, not a method of this window: Qt drops a
+        # connection whose receiver is the object being destroyed, so a bound
+        # method here never ran and the workers outlived the window.
+        self.destroyed.connect(lambda *_: self.favicons.stop())
         self._rule_pixmaps: dict[int, QPixmap] = {}
         self._last_rows: list = []
         self._icon_timer = QTimer(self)
