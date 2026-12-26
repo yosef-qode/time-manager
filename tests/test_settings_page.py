@@ -11,11 +11,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 def window(qapp, tmp_path):
     from app.core.clock import FakeClock
     from app.service import AgentService
-    from app.testing.fakes import FakeProcessController
+    from app.testing.fakes import FakeProcessSource
     from app.ui.qt.main_window import MainWindow
 
     service = AgentService(tmp_path / "tm.db", clock=FakeClock(),
-                           source=FakeProcessController(None))
+                           source=FakeProcessSource())
     service.start_background()
     win = MainWindow(service, tray=None)
     yield win
@@ -79,11 +79,11 @@ def test_the_dialog_wrapper_still_works_for_callers_that_open_one(qapp, tmp_path
     """The old path is a thin wrapper around the page, not a second form."""
     from app.core.clock import FakeClock
     from app.service import AgentService
-    from app.testing.fakes import FakeProcessController
+    from app.testing.fakes import FakeProcessSource
     from app.ui.qt.settings_dialog import SettingsDialog, SettingsPage
 
     service = AgentService(tmp_path / "tm.db", clock=FakeClock(),
-                           source=FakeProcessController(None))
+                           source=FakeProcessSource())
     service.start_background()
     dialog = SettingsDialog(service)
     try:

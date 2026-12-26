@@ -124,6 +124,7 @@ def test_sleep_gap_triggers_suspend_handling(env):
     assert any("suspend" in (r["note"] or "") for r in rows)
 
 
+@pytest.mark.allow_tick_failure
 def test_tick_errors_are_contained(env):
     db, clock, source, controller, tracker, loop, notifier = env
     rid = add_rule(db)

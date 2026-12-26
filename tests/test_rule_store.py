@@ -103,11 +103,11 @@ def test_without_a_store_the_dialog_still_hands_the_rule_back(dialog, monkeypatc
 def test_the_window_hands_its_store_to_the_dialog(qapp, tmp_path):
     from app.core.clock import FakeClock
     from app.service import AgentService
-    from app.testing.fakes import FakeProcessController
+    from app.testing.fakes import FakeProcessSource
     from app.ui.qt.main_window import MainWindow
 
     service = AgentService(tmp_path / "tm.db", clock=FakeClock(),
-                           source=FakeProcessController(None))
+                           source=FakeProcessSource())
     service.start_background()
     window = MainWindow(service, tray=None)
     seen = []

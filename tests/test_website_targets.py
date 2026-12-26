@@ -36,11 +36,11 @@ def test_the_row_carries_the_domain_and_titles_the_card_with_it(tmp_path):
     """Through the real snapshot: the card is titled by the domain, not the URL."""
     from app.core.clock import FakeClock
     from app.service import AgentService
-    from app.testing.fakes import FakeProcessController
+    from app.testing.fakes import FakeProcessSource
     from app.ui.viewmodel import rule_rows
 
     service = AgentService(tmp_path / "tm.db", clock=FakeClock(),
-                           source=FakeProcessController(None))
+                           source=FakeProcessSource())
     service.start_background()
     try:
         rule = _website_rule()

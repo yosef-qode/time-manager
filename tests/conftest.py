@@ -15,6 +15,7 @@ ignores. `isolated_profile` redirects *every* path the app can pick, and
 """
 
 import hashlib
+import logging
 import os
 from pathlib import Path
 
@@ -239,3 +240,66 @@ def foreign_pid() -> int:
         if proc.pid != me:
             return proc.pid
     pytest.skip("no other live process to stand in for a foreign instance")
+
+
+#: Messages the monitor logs when a tick raises and is swallowed so the loop
+#: keeps running (app/core/monitoring/monitor.py). Swallowing is right for the
+#: app; in a test it hides a broken fixture: the test passes while every tick
+#: quietly fails. These are the two sites, both in the same module.
+SWALLOWED_TICK_LOGGER = "app.core.monitoring.monitor"
+SWALLOWED_TICK_MESSAGES = ("Monitor tick failed", "Study session tick failed")
+
+_TICK_RECORDS = pytest.StashKey()
+
+
+class _TickFailureRecorder(logging.Handler):
+    """A logging handler that keeps every swallowed tick failure it sees."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.ERROR)
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record.getMessage().startswith(SWALLOWED_TICK_MESSAGES):
+            self.records.append(record)
+
+
+@pytest.fixture(autouse=True)
+def _no_swallowed_tick_failures(request):
+    """Record swallowed tick failures for the duration of each test.
+
+    The verdict is given in `pytest_runtest_makereport`: a test whose call phase
+    passed but logged a swallowed tick failure is reported as failed. A test that
+    expects the failure says so with `@pytest.mark.allow_tick_failure`.
+    """
+    recorder = _TickFailureRecorder()
+    request.node.stash[_TICK_RECORDS] = recorder
+    logger = logging.getLogger(SWALLOWED_TICK_LOGGER)
+    logger.addHandler(recorder)
+    try:
+        yield
+    finally:
+        logger.removeHandler(recorder)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    report = outcome.get_result()
+    if call.when != "call" or not report.passed:
+        return
+    recorder = item.stash.get(_TICK_RECORDS, None)
+    if recorder is None or not recorder.records:
+        return
+    if item.get_closest_marker("allow_tick_failure"):
+        return
+    first = recorder.records[0]
+    detail = ""
+    if first.exc_info and first.exc_info[1] is not None:
+        detail = f": {first.exc_info[1]!r}"
+    report.outcome = "failed"
+    report.longrepr = (
+        f"{len(recorder.records)} swallowed {first.getMessage()!r} log record(s){detail}.\n"
+        "A test whose tick is meant to fail must say so with "
+        "@pytest.mark.allow_tick_failure."
+    )

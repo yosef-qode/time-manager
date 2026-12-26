@@ -28,11 +28,11 @@ def test_the_page_defaults_to_the_same_constant(qapp, tmp_path):
     from app.config.settings import IPC_DEFAULT_PORT
     from app.core.clock import FakeClock
     from app.service import AgentService
-    from app.testing.fakes import FakeProcessController
+    from app.testing.fakes import FakeProcessSource
     from app.ui.qt.settings_dialog import SettingsPage
 
     service = AgentService(tmp_path / "tm.db", clock=FakeClock(),
-                           source=FakeProcessController(None), bind_ipc=False)
+                           source=FakeProcessSource(), bind_ipc=False)
     service.start_background()
     try:
         page = SettingsPage(service)

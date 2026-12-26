@@ -16,11 +16,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 def page(qapp, tmp_path):
     from app.core.clock import FakeClock
     from app.service import AgentService
-    from app.testing.fakes import FakeProcessController
+    from app.testing.fakes import FakeProcessSource
     from app.ui.qt.settings_dialog import SettingsPage
 
     service = AgentService(tmp_path / "tm.db", clock=FakeClock(),
-                           source=FakeProcessController(None), bind_ipc=False)
+                           source=FakeProcessSource(), bind_ipc=False)
     service.start_background()
     widget = SettingsPage(service)
     yield widget

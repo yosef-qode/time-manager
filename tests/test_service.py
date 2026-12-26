@@ -288,6 +288,7 @@ def test_snapshot_never_raises_even_when_stopped(tmp_path):
     assert svc.snapshot().running is False  # after stop: still safe
 
 
+@pytest.mark.allow_tick_failure
 def test_snapshot_reports_tick_errors(service):
     svc, _, _ = service
     svc.start()  # no worker thread: exactly one tick, exactly one error

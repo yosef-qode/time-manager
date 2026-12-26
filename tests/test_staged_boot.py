@@ -136,12 +136,12 @@ def test_the_restart_button_refuses_an_incomplete_staged_build(qapp, tmp_path, m
     from app.core import update as update_mod
     from app.core.clock import FakeClock
     from app.service import AgentService
-    from app.testing.fakes import FakeProcessController
+    from app.testing.fakes import FakeProcessSource
     from app.ui.qt.main_window import MainWindow
     from app.i18n import tr
 
     service = AgentService(tmp_path / "tm.db", clock=FakeClock(),
-                           source=FakeProcessController(None))
+                           source=FakeProcessSource())
     service.start_background()
     window = MainWindow(service, tray=None)
     try:

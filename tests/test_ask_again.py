@@ -11,11 +11,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 def window(qapp, tmp_path):
     from app.core.clock import FakeClock
     from app.service import AgentService
-    from app.testing.fakes import FakeProcessController
+    from app.testing.fakes import FakeProcessSource
     from app.ui.qt.main_window import MainWindow
 
     service = AgentService(tmp_path / "tm.db", clock=FakeClock(),
-                           source=FakeProcessController(None), bind_ipc=False)
+                           source=FakeProcessSource(), bind_ipc=False)
     service.start_background()
     win = MainWindow(service, tray=None)
     yield win
@@ -71,10 +71,10 @@ def test_a_silenced_plan_delete_offers_the_way_back(qapp, tmp_path):
     service = window_service = None
     from app.core.clock import FakeClock
     from app.service import AgentService
-    from app.testing.fakes import FakeProcessController
+    from app.testing.fakes import FakeProcessSource
 
     service = AgentService(tmp_path / "tm.db", clock=FakeClock(),
-                           source=FakeProcessController(None), bind_ipc=False)
+                           source=FakeProcessSource(), bind_ipc=False)
     service.start_background()
     try:
         schedule = StudySchedule(subject="Math", name="Algebra", start_time="16:00",

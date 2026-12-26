@@ -85,14 +85,14 @@ def test_a_plans_book_is_copied_into_the_library_without_taking_over_the_subject
     from app.core.study.models import StudySchedule
     from app.service import AgentService
     from app.core.clock import FakeClock
-    from app.testing.fakes import FakeProcessController
+    from app.testing.fakes import FakeProcessSource
     from app.ui.qt.session_editor import BookPicker
 
     source = tmp_path / "logic.pdf"
     source.write_bytes(_a_small_pdf())
 
     service = AgentService(tmp_path / "tm.db", clock=FakeClock(),
-                           source=FakeProcessController(None))
+                           source=FakeProcessSource())
     service.start_background()
     try:
         picker = BookPicker(service)
@@ -127,11 +127,11 @@ def _a_small_pdf() -> bytes:
 def test_the_plans_dialog_lists_a_plan_with_what_it_has_ahead(qapp, tmp_path):
     from app.core.clock import FakeClock
     from app.service import AgentService
-    from app.testing.fakes import FakeProcessController
+    from app.testing.fakes import FakeProcessSource
     from app.ui.qt.manage_plans import ManagePlansDialog
 
     service = AgentService(tmp_path / "tm.db", clock=FakeClock(),
-                           source=FakeProcessController(None))
+                           source=FakeProcessSource())
     service.start_background()
     try:
         empty = ManagePlansDialog(service, today="2026-12-22")
@@ -160,11 +160,11 @@ def test_the_plans_dialog_lists_a_plan_with_what_it_has_ahead(qapp, tmp_path):
 def test_deleting_from_the_list_removes_the_plan_and_asks_for_a_refresh(qapp, tmp_path, monkeypatch):
     from app.core.clock import FakeClock
     from app.service import AgentService
-    from app.testing.fakes import FakeProcessController
+    from app.testing.fakes import FakeProcessSource
     from app.ui.qt import manage_plans
 
     service = AgentService(tmp_path / "tm.db", clock=FakeClock(),
-                           source=FakeProcessController(None))
+                           source=FakeProcessSource())
     service.start_background()
     try:
         schedule_id = make_schedule(service.db)

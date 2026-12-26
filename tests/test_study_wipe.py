@@ -11,10 +11,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 def service(tmp_path):
     from app.core.clock import FakeClock
     from app.service import AgentService
-    from app.testing.fakes import FakeProcessController
+    from app.testing.fakes import FakeProcessSource
 
     svc = AgentService(tmp_path / "tm.db", clock=FakeClock(),
-                       source=FakeProcessController(None), bind_ipc=False)
+                       source=FakeProcessSource(), bind_ipc=False)
     svc.start_background()
     yield svc
     svc.stop(backup=False)
