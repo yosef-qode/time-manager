@@ -307,6 +307,95 @@ def test_disconnect_clears_tab_state(harness):
     assert asyncio.run(scenario()) is None  # no ghost counting
 
 
+# -------------------------------------------------------- identity on reconnect
+def test_a_reconnect_with_the_same_id_survives_the_old_socket_closing(harness):
+    """The old socket closing after its replacement registered changes nothing.
+
+    The service worker restarts and reconnects with the same browser id while the
+    old socket is still open. The new session must keep its registration, its tab
+    state and its share of the broadcasts when the old one's handler finishes.
+    """
+    async def scenario():
+        old = await connect(harness.uri)
+        new = await connect(harness.uri)  # same browser id: replaces `old`
+        await new.send(tab_activity("chrome", BROWSER_ID, "youtube.com"))
+        for _ in range(50):
+            if harness.bridge.web_state():
+                break
+            await asyncio.sleep(0.02)
+        await old.close()
+        await asyncio.sleep(0.3)  # let the old handler reach its finally block
+        sent = harness.server.broadcast(protocol.ping(), browser_id=BROWSER_ID)
+        registered = len(harness.server.clients)
+        alive = harness.bridge.browsers.is_connected()
+        state = harness.bridge.web_state()
+        await new.close()
+        return sent, registered, alive, state
+
+    sent, registered, alive, state = asyncio.run(scenario())
+    assert registered == 1, "the new session must still be registered"
+    assert sent == 1, "broadcasts must still reach the live socket"
+    assert alive, "the old socket's close must not mark the browser gone"
+    assert state is not None, "the new session's tab state must survive"
+
+
+def test_a_normal_disconnect_still_unregisters_its_session(harness):
+    async def scenario():
+        client = await connect(harness.uri)
+        await client.close()
+        for _ in range(50):
+            if not harness.server.clients and not harness.bridge.browsers.is_connected():
+                break
+            await asyncio.sleep(0.02)
+        return len(harness.server.clients), harness.bridge.browsers.is_connected()
+
+    registered, alive = asyncio.run(scenario())
+    assert registered == 0 and alive is False
+
+
+# ------------------------------------------------------------------ origin check
+def test_an_extension_origin_is_accepted(harness):
+    async def scenario():
+        connection = await client_connect(
+            harness.uri, origin="chrome-extension://abcdefghijklmnopabcdefghijklmnop"
+        ).__aenter__()
+        client = WsTestClient(connection)
+        await client.send(hello("chrome", BROWSER_ID, TOKEN))
+        welcome = await client.recv_type("WELCOME")
+        await client.close()
+        return welcome
+
+    assert asyncio.run(scenario())["type"] == "WELCOME"
+
+
+@pytest.mark.parametrize("origin", [
+    "https://example.com",       # any web page
+    "http://127.0.0.1:8000",     # a local web page, same machine
+    "null",                      # sandboxed or opaque origins
+    "chrome-extension://",       # the scheme with no extension id
+    None,                        # no Origin at all: not a browser
+])
+def test_a_page_or_a_non_browser_origin_is_refused_before_hello(harness, origin):
+    from websockets.exceptions import ConnectionClosed
+
+    async def scenario():
+        connection = await client_connect(harness.uri, origin=origin).__aenter__()
+        client = WsTestClient(connection)
+        try:
+            await client.send(hello("chrome", BROWSER_ID, TOKEN))
+        except ConnectionClosed:
+            pass  # closed before our HELLO was even read: also a refusal
+        try:
+            return await asyncio.wait_for(connection.recv(), timeout=2.0), None
+        except ConnectionClosed as exc:
+            return None, exc.rcvd.code if exc.rcvd else None
+
+    message, code = asyncio.run(scenario())
+    assert message is None, "a refused origin must never receive a WELCOME"
+    assert code == 1008
+    assert harness.bridge.browsers.is_connected() is False
+
+
 # ---------------------------------------------------------------- broad/casting
 def test_broadcast_reaches_all_clients(harness):
     async def scenario():

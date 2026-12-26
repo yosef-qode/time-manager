@@ -48,6 +48,15 @@ log = logging.getLogger(__name__)
 DEFAULT_HOST = "127.0.0.1"
 CLOSE_AUTH_FAILED = 4001
 CLOSE_STALE = 4002
+#: RFC 6455 "policy violation": the handshake's Origin is not one we serve.
+CLOSE_ORIGIN_REFUSED = 1008
+
+#: The only browser origin the link serves. Chrome sends `chrome-extension://<id>`
+#: on every WebSocket it opens from the extension's service worker, and a web
+#: page can never send that scheme, so a page on any site is refused before it
+#: reaches HELLO. Unpacked extensions get an id from their folder path, so the
+#: id itself cannot be pinned; the scheme is the check.
+EXTENSION_ORIGIN_PREFIX = "chrome-extension://"
 
 
 #: Windows' WSAEADDRINUSE. Windows sockets report it as `errno` (and as
@@ -87,6 +96,34 @@ def websockets_available() -> tuple[bool, str]:
         return True, getattr(websockets, "__version__", "unknown")
     except Exception as exc:  # noqa: BLE001
         return False, repr(exc)
+
+
+def origin_allowed(origin: str | None) -> bool:
+    """True only for a browser extension origin (`chrome-extension://<id>`).
+
+    A missing Origin is refused too: browsers always send one on a WebSocket,
+    so a request without it comes from a non-browser program, which is exactly
+    what the origin check is there to keep out. (It still needs the token.)
+    """
+    return (
+        isinstance(origin, str)
+        and origin.startswith(EXTENSION_ORIGIN_PREFIX)
+        and len(origin) > len(EXTENSION_ORIGIN_PREFIX)
+    )
+
+
+def _request_origin(connection) -> str | None:
+    """The Origin header of the handshake, for both websockets APIs."""
+    request = getattr(connection, "request", None)  # websockets >= 14
+    headers = getattr(request, "headers", None)
+    if headers is None:
+        headers = getattr(connection, "request_headers", None)  # websockets 13
+    if headers is None:
+        return None
+    try:
+        return headers.get("Origin")
+    except Exception:  # noqa: BLE001 - a malformed handshake is simply no origin
+        return None
 
 
 def _serve_factory():
@@ -291,6 +328,13 @@ class IpcServer:
     async def _handle(self, connection) -> None:
         remote = self._remote(connection)
         session: ClientSession | None = None
+        origin = _request_origin(connection)
+        if not origin_allowed(origin):
+            # Refused before HELLO: nothing from this client is read or answered.
+            shown = (origin or "(none)")[:80]
+            log.warning("Refused connection from origin %r (%s).", shown, remote)
+            await self._close(connection, CLOSE_ORIGIN_REFUSED, "origin not allowed")
+            return
         try:
             first = await asyncio.wait_for(connection.recv(), timeout=HELLO_TIMEOUT_SECONDS)
         except asyncio.TimeoutError:
@@ -349,10 +393,18 @@ class IpcServer:
             log.debug("Connection %s ended: %r", session.key, exc)
         finally:
             watchdog.cancel()
-            self.clients.pop(session.key, None)
-            self.bridge.on_disconnect(session.browser, session.browser_id)
-            log.info("Extension session closed: %s (messages in=%s)", session.key,
-                     self.messages_in)
+            # Only the session that is still registered may unregister the key.
+            # A reconnect with the same browser id (the service worker restarted,
+            # or the old socket is still half-open) registers a newer session
+            # first; this older handler finishing later must not remove that
+            # session or wipe the tab state its HELLO just created.
+            if self.clients.get(session.key) is session:
+                del self.clients[session.key]
+                self.bridge.on_disconnect(session.browser, session.browser_id)
+                log.info("Extension session closed: %s (messages in=%s)",
+                         session.key, self.messages_in)
+            else:
+                log.info("Replaced extension session ended: %s", session.key)
 
     async def _dispatch(self, session: ClientSession, raw) -> None:
         connection = session.connection

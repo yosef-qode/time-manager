@@ -11,13 +11,33 @@ import json
 from typing import Any
 
 
-def client_connect(uri: str, **kwargs: Any):
-    """Return an awaitable/async-context-manager client connection."""
+#: The origin the selftest and the suite present by default: a browser extension
+#: origin, the only kind the agent serves. The id is made up; the agent checks
+#: the scheme, not the id.
+TEST_EXTENSION_ORIGIN = "chrome-extension://timemanagertestsuiteextension"
+
+
+def client_connect(uri: str, *, origin: str | None = TEST_EXTENSION_ORIGIN, **kwargs: Any):
+    """Return an awaitable/async-context-manager client connection.
+
+    `origin` is sent as the handshake's Origin header. Pass `origin=None` to send
+    none (a non-browser client); pass a web origin to check that it is refused.
+    """
+    # Import the modern module by name: `websockets.asyncio` is only an attribute
+    # of the package once something imports it, so probing for it can pick the
+    # wrong API (the server module has the same caveat).
+    try:
+        from websockets.asyncio.client import connect as modern_connect
+    except ImportError:  # pragma: no cover - websockets 13
+        modern_connect = None
+    if origin is not None:
+        # The keyword for extra handshake headers differs between the two APIs.
+        header_kw = "additional_headers" if modern_connect else "extra_headers"
+        kwargs.setdefault(header_kw, {"Origin": origin})
+    if modern_connect is not None:
+        return modern_connect(uri, **kwargs)
     import websockets
 
-    mod = getattr(websockets, "asyncio", None)
-    if mod is not None and hasattr(mod, "client"):
-        return mod.client.connect(uri, **kwargs)
     return websockets.connect(uri, **kwargs)  # pragma: no cover - legacy path
 
 
