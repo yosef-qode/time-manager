@@ -41,7 +41,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1
 ```
 
 The script: creates a throwaway venv (`.build-venv`), installs
-`requirements.txt` + `requirements-build.txt`, **runs the full test suite**
+`requirements-dev.txt` + `requirements-build.txt`, **runs the full test suite**
 (aborts on failure), runs PyInstaller with `time-manager.spec`, smoke-checks
 the frozen executables, and zips the result:
 
@@ -53,7 +53,7 @@ Manual equivalent:
 
 ```powershell
 py -3.12 -m venv .venv; .\.venv\Scripts\activate
-pip install -r requirements.txt -r requirements-build.txt
+pip install -r requirements-dev.txt -r requirements-build.txt
 pytest -q
 pyinstaller time-manager.spec --noconfirm --clean
 ```

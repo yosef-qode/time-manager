@@ -34,6 +34,30 @@ as end-to-end acceptance runs. CI gate: all green on Windows + Linux, plus the
 `static` job (`python -m compileall` and `ruff check --select E9,F63,F7,F82,F601`,
 which finds syntax errors and undefined names, not style).
 
+### Linux: the system packages the Qt tests need
+
+The Qt test modules import PySide6's widgets, which need these packages on
+Ubuntu. CI installs exactly this list (`.github/workflows/tests.yml`):
+
+```bash
+sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1 libva2 libva-drm2 libpulse0
+```
+
+Windows needs nothing extra. `libva2`, `libva-drm2` and `libpulse0` are for
+QtMultimedia, which the study sound uses.
+
+### Guards that every test runs under
+
+- **Swallowed monitor ticks fail the test.** The monitor catches a raising tick
+  and logs `Monitor tick failed` so the app keeps running. In a test, that log
+  line is the only sign that the fake behind the monitor is broken, so the
+  guard in `tests/conftest.py` turns it into a failure. A test that expects the
+  failure carries `@pytest.mark.allow_tick_failure`. `test_tick_failure_guard.py`
+  checks the guard itself.
+- **Duplicate catalog keys fail.** `test_i18n.py` reads the EN and AR literals
+  with `ast`, because a dict silently keeps the last value of a repeated key.
+  The ruff gate also reports them (F601).
+
 ### What the UI tests pin down
 
 - **No black strips under text.** A blanket `QWidget { background: … }` rule

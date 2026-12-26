@@ -39,7 +39,7 @@ double-click **`run.bat`** to start the app. Prefer doing it by hand?
 ```powershell
 py -3.12 -m venv .venv
 .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt   # the app, plus pytest and ruff
 python -m app.main --gui          # the desktop app: tray + dashboard
 pytest -q                         # the whole suite, any OS
 ```

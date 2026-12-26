@@ -13,11 +13,17 @@ local CA — not needed for v1 on loopback.)
 
 ## Connection lifecycle
 
-1. Extension opens `ws://127.0.0.1:17846/`.
+1. Extension opens `ws://127.0.0.1:17846/`. The handshake's `Origin` must be
+   `chrome-extension://<id>`. Any other origin, and no origin at all, is closed
+   with code **1008** before anything is read (a web page cannot send that origin,
+   and a request without one is not a browser).
 2. Extension MUST send `HELLO` within 5 s or the server closes the socket.
 3. Server validates token (constant-time compare). Invalid → `ERROR` + close.
 4. Valid → server replies `WELCOME` (includes agent version, active website
    rules as **domain + remaining seconds only**).
+   A second connection with the same `browser_id` replaces the first. When the
+   replaced socket closes later, it does not unregister the new one or clear its
+   tab state.
 5. Steady state: extension → `TAB_ACTIVITY` on every change + `HEARTBEAT`
    every 5 s; server → `BLOCK_DECISION` / `RULE_UPDATE` / `PING`.
 6. Extension answers `PING` with `PONG`. Three missed heartbeats (15 s) → agent

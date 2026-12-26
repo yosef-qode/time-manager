@@ -12,13 +12,24 @@ Any OS for core work; Windows 10/11 for the OS-integrated features.
 ```bash
 py -3.12 -m venv .venv          # Windows (or python3.12 -m venv .venv)
 .venv\Scripts\activate           # source .venv/bin/activate
-pip install -r requirements.txt
-pytest -q                        # the whole suite, ~30 s, no display needed
+pip install -r requirements-dev.txt   # runtime + pytest + ruff
+pytest -q                        # the whole suite, about 30 s
 ```
 
-Optional dev extras: `pip install -r requirements-build.txt` (PyInstaller),
-Inno Setup 6 for the installer. Qt tests run offscreen automatically
-(`conftest.py` sets `QT_QPA_PLATFORM=offscreen`).
+`requirements.txt` is what the shipped app needs. `requirements-dev.txt` adds
+the test runner and the lint gate, and is what CI, `setup.sh` and `setup.bat`
+install. `requirements-build.txt` adds PyInstaller. Inno Setup 6 is needed for
+the installer.
+
+The Qt tests run offscreen (`conftest.py` sets `QT_QPA_PLATFORM=offscreen`), but
+they still load the Qt libraries. On Linux, install the system packages first;
+CI installs the same list (see `docs/TESTING.md`). Without them the Qt test
+modules fail at import with `libGL.so.1: cannot open shared object file`.
+
+A test that makes the monitor's tick fail and expects it must say so with
+`@pytest.mark.allow_tick_failure`. Otherwise the suite fails the test: the
+monitor swallows a failing tick so the app keeps running, and a test should not
+pass on the strength of that.
 
 ## 2. How to run things while developing
 
