@@ -8,7 +8,7 @@ without a display. The Qt layer in `app/ui/qt/` only paints these values.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, replace, replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
 from app.core.types import Action, Mode, RuleState, RuleType
