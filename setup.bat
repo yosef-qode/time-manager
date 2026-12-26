@@ -71,9 +71,9 @@ if not exist "%VPY%" (
 )
 
 REM ------------------------------------------------------- 3. install deps
-echo [3/4] Installing dependencies from requirements.txt ...
+echo [3/4] Installing dependencies from requirements-dev.txt ...
 "%VPY%" -m pip install --upgrade pip --quiet 2>nul
-"%VPY%" -m pip install -r requirements.txt
+"%VPY%" -m pip install -r requirements-dev.txt
 if errorlevel 1 (
     echo [X] Installing the dependencies failed - check your internet
     echo     connection and the error above, then run setup.bat again.

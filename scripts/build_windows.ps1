@@ -19,7 +19,8 @@ if (Test-Path ".build-venv") { Remove-Item -Recurse -Force ".build-venv" }
 py -3.12 -m venv .build-venv
 if ($LASTEXITCODE -ne 0) { py -3 -m venv .build-venv }
 .\.build-venv\Scripts\python -m pip install --upgrade pip
-.\.build-venv\Scripts\python -m pip install -r requirements.txt -r requirements-build.txt
+# The dev file adds pytest: the gate below runs the suite from this venv.
+.\.build-venv\Scripts\python -m pip install -r requirements-dev.txt -r requirements-build.txt
 
 # 2. Test-suite gate: never ship a red build ----------------------------------
 Write-Host "== Running the test suite ==" -ForegroundColor Cyan

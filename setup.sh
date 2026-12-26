@@ -46,9 +46,9 @@ fi
 VPY="$(pwd)/.venv/bin/python"
 
 # 3. install dependencies ------------------------------------------------------
-echo "[3/4] Installing dependencies from requirements.txt ..."
+echo "[3/4] Installing dependencies from requirements-dev.txt ..."
 "$VPY" -m pip install --upgrade pip --quiet
-"$VPY" -m pip install -r requirements.txt
+"$VPY" -m pip install -r requirements-dev.txt
 for arg in "$@"; do
     case "$arg" in
         --build)

@@ -1,8 +1,15 @@
-# Development-only tools. Not needed to run the app, only to check it:
-# `pip install -r requirements-dev.txt` then `ruff check --select E9,F63,F7,F82,F601 .`
+# Development environment: the app's runtime dependencies plus the test runner
+# and the lint gate. What CI, setup.sh, setup.bat and the Windows build use to
+# run the suite.
 #
-# The selection is deliberately the defect-finding subset (syntax errors,
-# undefined names, broken comparisons). The full default rule set reports
-# dozens of unused imports in tests, which is noise in a gate: a gate that
-# cries wolf gets ignored. Widen it here once the backlog is cleared.
+#   pip install -r requirements-dev.txt
+#   pytest -q
+#   ruff check --no-cache --select E9,F63,F7,F82,F601 .
+#
+# The ruff selection is the defect-finding subset (syntax errors, undefined
+# names, broken comparisons, duplicate dict keys). The full default rule set
+# reports dozens of unused imports in tests, which is noise in a gate: a gate
+# that cries wolf gets ignored. Widen it here once the backlog is cleared.
+-r requirements.txt
+pytest>=8.0
 ruff==0.17.8
