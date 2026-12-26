@@ -1,5 +1,5 @@
 # Development-only tools. Not needed to run the app, only to check it:
-# `pip install -r requirements-dev.txt` then `ruff check --select E9,F63,F7,F82 .`
+# `pip install -r requirements-dev.txt` then `ruff check --select E9,F63,F7,F82,F601 .`
 #
 # The selection is deliberately the defect-finding subset (syntax errors,
 # undefined names, broken comparisons). The full default rule set reports

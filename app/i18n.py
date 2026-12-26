@@ -614,7 +614,6 @@ EN: dict[str, str] = {
     # ------------------------------------------------------- study sessions
     "nav.sessions": "Study sessions",
     "set.study_sound_filter": "Audio or video (*.mp3 *.wav *.ogg *.oga *.flac *.m4a *.aac *.opus *.mp4 *.m4v *.mov *.mkv *.webm *.avi)",
-    "set.study_sound_no_audio": "{name} has no audio track, so there would be nothing to play. Pick a file with sound in it.",
     "set.study_sound_unreadable": "{name} could not be opened as audio. Pick a file this build can play (mp3, wav, m4a, mp4 or mkv, for example).",
     "set.group_study_cycle": "Study session behaviour",
     "set.study_pause_after": "Pause when away for (minutes)",
@@ -1336,7 +1335,6 @@ AR: dict[str, str] = {
     # ------------------------------------------------------- study sessions
     "nav.sessions": "جلسات المذاكرة",
     "set.study_sound_filter": "صوت أو فيديو (*.mp3 *.wav *.ogg *.oga *.flac *.m4a *.aac *.opus *.mp4 *.m4v *.mov *.mkv *.webm *.avi)",
-    "set.study_sound_no_audio": "{name} مفيهوش مسار صوت، فمش هيكون فيه حاجة تتشغل. اختار ملف فيه صوت.",
     "set.study_sound_unreadable": "{name} مفتحش كصوت. اختار ملف النسخة دي تقدر تشغله (زي mp3 أو wav أو m4a أو mp4 أو mkv).",
     "set.group_study_cycle": "سلوك جلسة المذاكرة",
     "set.study_pause_after": "توقف لو مفيش حد قدام الشاشة (دقايق)",

@@ -4,6 +4,9 @@ These run without Qt on purpose — the catalog is a plain dict and the UI only
 *reads* it, so a half-translated screen fails here instead of shipping.
 """
 
+import ast
+import collections
+import pathlib
 import re
 
 import pytest
@@ -207,3 +210,35 @@ def test_app_dir_follows_appdata_on_windows(monkeypatch, tmp_path):
     monkeypatch.setattr(settings_mod, "os", FakeOs)
     monkeypatch.setattr(settings_mod, "Path", FakePath)
     assert settings_mod.app_dir() == f"{tmp_path / 'Roaming'}\\TimeManager"
+
+
+def _catalog_key_counts(name: str) -> collections.Counter:
+    """Key counts in the source literal of catalog `name` (EN or AR).
+
+    Counted from the source, not from the built dict: a dict literal keeps the
+    *last* value of a repeated key without complaint, so the duplicate is
+    invisible at runtime. ruff's F601 also reports it, and this test keeps the
+    check in the plain pytest run too.
+    """
+    tree = ast.parse(pathlib.Path(i18n.__file__).read_text(encoding="utf-8"))
+    for node in tree.body:
+        target = None
+        value = None
+        if isinstance(node, ast.AnnAssign):
+            target, value = node.target, node.value
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, value = node.targets[0], node.value
+        if isinstance(target, ast.Name) and target.id == name and isinstance(value, ast.Dict):
+            return collections.Counter(
+                k.value for k in value.keys if isinstance(k, ast.Constant)
+            )
+    raise AssertionError(f"no {name} dict literal in app/i18n.py")
+
+
+@pytest.mark.parametrize("catalog", ["EN", "AR"])
+def test_no_key_is_written_twice_in_a_catalog(catalog):
+    counts = _catalog_key_counts(catalog)
+    repeated = sorted(key for key, n in counts.items() if n > 1)
+    assert repeated == [], (
+        f"{catalog} repeats keys (the later value silently wins): {repeated}"
+    )

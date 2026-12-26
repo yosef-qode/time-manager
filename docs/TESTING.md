@@ -31,7 +31,7 @@
 Run: `pytest -q` from `time-manager/` (the whole suite), plus
 `python -m app.main --ipc-selftest` and `python -m app.main --detector-selftest`
 as end-to-end acceptance runs. CI gate: all green on Windows + Linux, plus the
-`static` job (`python -m compileall` and `ruff check --select E9,F63,F7,F82`,
+`static` job (`python -m compileall` and `ruff check --select E9,F63,F7,F82,F601`,
 which finds syntax errors and undefined names, not style).
 
 ### What the UI tests pin down
