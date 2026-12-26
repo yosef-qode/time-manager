@@ -253,8 +253,10 @@ def active_session(
     A sitting only runs once he has pressed Start, so the moment it began is
     the stored press, never its scheduled time. A sitting whose clock time has
     come and that has no press is READY: it is the current sitting, and it is
-    holding, but nothing about it is running. It holds for as long as the
-    sitting lasts; past that it was never started, and the day moves on.
+    holding, but nothing about it is running. It keeps holding after its own
+    clock time has gone by - late is still late, not missed - until the date
+    moves on, when a sitting he never started is behind him. A sitting he
+    skipped is not offered at all.
 
     `sequential` hands the question to the day's queue instead: each sitting
     begins when its turn comes and keeps its full length from that moment, so
@@ -274,12 +276,14 @@ def active_session(
         if scheduled > now:
             continue
         state = states.get(session_key(session), StudyPauseState())
+        if state.skipped_at:
+            # He chose to pass it: it will not run, and it is not offered.
+            continue
         pressed = _moment(state.started_at)
         if pressed is None:
-            window_end = scheduled + timedelta(seconds=session.duration_seconds)
-            if now >= window_end:
-                # Its whole window came and went without a press: it never ran.
-                continue
+            # Not begun: it waits for his press, and it keeps waiting after its
+            # own clock time has gone by. A sitting he never started is missed
+            # when the date moves on, not when its hour does.
             ready.append(_active_item(session, scheduled, state, now, ready=True))
             continue
         item = _active_item(session, pressed, state, now)
@@ -640,14 +644,14 @@ class StudySessionMachine:
 
     # ------------------------------------------------------------------ skip
     def skip(self, key: str) -> bool:
-        """Take a sitting out of the queue: its time is spent, the next runs.
+        """Take a sitting out of the day: it will not run, and the next one may.
 
         Nothing is deleted and the plan is untouched: the sitting keeps its
-        place and its record, it simply will not run, and the queue continues
-        from now. This is the way past a sitting he does not want to do.
+        place and its record, it simply will not run. This is the way past a
+        sitting he does not want to do, in the queue and out of it: with the
+        queue off, a sitting that is waiting for his press would otherwise sit
+        there until midnight, with every later one behind it.
         """
-        if not self.sequential():
-            return False
         state = self._db.get_study_state(key)
         if state.skipped_at:
             return False
@@ -1075,7 +1079,15 @@ class StudySessionMachine:
         state = self._db.get_study_state(key)
         if state == StudyPauseState():
             return
-        self._db.clear_study_state(key)
+        # Only the frozen time goes: the press, the skip and the heartbeat are
+        # the sitting's record, not its freeze, and a sitting he skipped must
+        # not come back because another one took the screen.
+        cleared = replace(state, paused_seconds=0, paused_since=None,
+                          waited_seconds=0, break_ends_at=None)
+        if cleared == StudyPauseState():
+            self._db.clear_study_state(key)
+        else:
+            self._db.set_study_state(key, cleared)
         self._audit("STUDY_SESSION_SUPERSEDED", "info",
                     f"{key}: the next sitting started while this one was frozen")
 

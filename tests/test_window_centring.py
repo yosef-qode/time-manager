@@ -48,7 +48,8 @@ def test_a_window_bigger_than_the_screen_is_pinned_inside_it(qapp):
     assert frame.top() >= available.top()
 
 
-def test_the_main_window_is_centred_only_when_it_has_no_remembered_position(qapp):
+def test_the_main_window_is_centred_every_launch(qapp):
+    """A remembered position is not honoured any more: he asked for the middle."""
     from PySide6.QtWidgets import QDialog
 
     from app.ui.qt.sizing import centre_main_window
@@ -67,13 +68,15 @@ def test_the_main_window_is_centred_only_when_it_has_no_remembered_position(qapp
     assert centre_main_window(window, Store(None)) is True
     assert window.pos().x() != 0 or window.pos().y() != 0
 
-    # A profile that remembers where he put the window keeps it: centring again
-    # would undo his position on every launch.
-    kept = QDialog()
-    kept.resize(300, 200)
-    kept.move(11, 12)
-    assert centre_main_window(kept, Store("c29tZS1nZW9tZXRyeQ==")) is False
-    assert (kept.pos().x(), kept.pos().y()) == (11, 12)
+    # A profile that remembers a geometry is centred too: where it was is not
+    # restored, only how big it was (the main window reads the size itself).
+    remembered = QDialog()
+    remembered.resize(300, 200)
+    remembered.move(11, 12)
+    assert centre_main_window(remembered, Store("c29tZS1nZW9tZXRyeQ==")) is True
+    assert (remembered.pos().x(), remembered.pos().y()) != (11, 12)
+    available = remembered.screen().availableGeometry()
+    assert abs(remembered.frameGeometry().center().x() - available.center().x()) <= 2
 
 
 def test_each_dialog_is_centred_once_and_then_left_where_it_is(qapp):

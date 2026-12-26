@@ -15,12 +15,24 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
-def _db_with_sitting(tmp_path, *, date, start_time, minutes):
+def _db_with_sitting(tmp_path, *, date, start_time, minutes, started=False):
+    """A profile with one sitting, and whether he has pressed Start on it.
+
+    A sitting begins at his press now, so its clock time alone says nothing
+    about whether it is running: `started=True` writes the press the way the
+    running copy does.
+    """
+    from app.core.study.models import StudyPauseState
+    from app.core.study.runner import session_key
     from app.database.db import Database
 
     path = tmp_path / "tm.db"
     db = Database(path).connect()
-    db.add_study_session(_session(date=date, start_time=start_time, minutes=minutes))
+    sitting = _session(date=date, start_time=start_time, minutes=minutes)
+    db.add_study_session(sitting)
+    if started:
+        db.set_study_state(session_key(sitting), StudyPauseState(
+            started_at=f"{date}T{start_time}:00"))
     db.close()
     return path
 
@@ -34,7 +46,20 @@ def _session(*, date, start_time, minutes):
 
 
 # ------------------------------------------------------- is a sitting running
-def test_a_sitting_covering_now_is_running(tmp_path):
+def test_a_sitting_he_started_is_running(tmp_path):
+    from datetime import datetime
+
+    from app.core.handover import sitting_running
+
+    now = datetime.now()
+    path = _db_with_sitting(tmp_path, date=now.date().isoformat(),
+                            start_time=now.strftime("%H:%M"), minutes=90,
+                            started=True)
+    assert sitting_running(path, now=now) is True
+
+
+def test_a_sitting_waiting_for_his_press_is_not_running(tmp_path):
+    """Its clock time has come and nobody pressed: nothing is open to lose."""
     from datetime import datetime
 
     from app.core.handover import sitting_running
@@ -42,7 +67,7 @@ def test_a_sitting_covering_now_is_running(tmp_path):
     now = datetime.now()
     path = _db_with_sitting(tmp_path, date=now.date().isoformat(),
                             start_time=now.strftime("%H:%M"), minutes=90)
-    assert sitting_running(path, now=now) is True
+    assert sitting_running(path, now=now) is False
 
 
 def test_a_finished_sitting_is_not_running(tmp_path):
@@ -113,7 +138,8 @@ def test_a_running_sitting_is_left_alone(tmp_path, foreign_pid, monkeypatch):
 
     now = datetime.now()
     db = _db_with_sitting(tmp_path, date=now.date().isoformat(),
-                          start_time=now.strftime("%H:%M"), minutes=90)
+                          start_time=now.strftime("%H:%M"), minutes=90,
+                          started=True)
     _lock_held_by(tmp_path, foreign_pid)
     asked = []
     monkeypatch.setattr(handover, "_request_close", lambda pid: asked.append(pid))
@@ -183,7 +209,8 @@ def test_a_naive_now_is_read_as_local_time(tmp_path):
 
     now = datetime.now()                      # deliberately naive
     path = _db_with_sitting(tmp_path, date=now.date().isoformat(),
-                            start_time=now.strftime("%H:%M"), minutes=90)
+                            start_time=now.strftime("%H:%M"), minutes=90,
+                            started=True)
     assert sitting_running(path, now=now) is True
 
 

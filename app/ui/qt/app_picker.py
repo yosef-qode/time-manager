@@ -19,7 +19,7 @@ from collections.abc import Iterable
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLayout, QLineEdit, QMenu,
-                               QPushButton, QVBoxLayout, QWidget)
+                               QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from app.core.rules.matcher import normalize_executable
 from app.i18n import tr
@@ -28,13 +28,22 @@ from app.ui.qt.icons import (IconCache, executable_icon_key,
 
 __all__ = ["AppChips", "FlowLayout", "running_choices"]
 
+#: Qt's "no maximum": what a chip's width limit is before the field sets one.
+_NO_LIMIT = 16777215
+
 
 class FlowLayout(QLayout):
-    """Lays chips out left to right and wraps to the next line.
+    """Lays chips out in reading order and wraps to the next line.
 
     A row of QHBoxLayout chips runs off the edge of the form once a sitting
     allows more than three or four apps, and the dialog cannot scroll
     sideways. Wrapping keeps every chip visible and clickable at any count.
+
+    Reading order means the layout direction: in Arabic the first chip starts
+    at the right edge and the row fills leftwards. The minimum width is the
+    widest chip's *minimum*, not its natural width, so the field can always
+    shrink to the column it is given and the chips elide instead of hanging
+    outside it.
     """
 
     def __init__(self, parent: QWidget | None = None, spacing: int = 6) -> None:
@@ -83,25 +92,51 @@ class FlowLayout(QLayout):
         return size + QSize(margins.left() + margins.right(),
                             margins.top() + margins.bottom())
 
+    def _rtl(self) -> bool:
+        parent = self.parentWidget()
+        return parent is not None and parent.layoutDirection() == Qt.RightToLeft
+
+    @staticmethod
+    def _hint(item) -> QSize:
+        """What the item wants, never more than it is allowed to take."""
+        hint = item.sizeHint()
+        limit = item.maximumSize().width()
+        if limit > 0:
+            hint.setWidth(min(hint.width(), limit))
+        return hint
+
     def _layout(self, rect: QRect, *, apply: bool) -> int:
         margins = self.contentsMargins()
         area = rect.adjusted(margins.left(), margins.top(),
                              -margins.right(), -margins.bottom())
-        x, y, line_height = area.x(), area.y(), 0
+        rtl = self._rtl()
+        cursor = area.right() if rtl else area.x()
+        y, line_height = area.y(), 0
         for item in self._items:
             if item.isEmpty():
                 # A chip parked in the pool while its app is not allowed: it
                 # keeps its place in the pool, not in the row.
                 continue
-            hint = item.sizeHint()
-            if x + hint.width() > area.right() + 1 and line_height > 0:
-                x = area.x()
-                y += line_height + self._spacing
-                line_height = 0
-            if apply:
-                item.setGeometry(QRect(QPoint(x, y), hint))
-            x += hint.width() + self._spacing
-            line_height = max(line_height, hint.height())
+            hint = self._hint(item)
+            width, height = hint.width(), hint.height()
+            if rtl:
+                if cursor - width < area.x() and line_height > 0:
+                    cursor = area.right()
+                    y += line_height + self._spacing
+                    line_height = 0
+                left = cursor - width + 1
+                if apply:
+                    item.setGeometry(QRect(QPoint(left, y), hint))
+                cursor = left - self._spacing - 1
+            else:
+                if cursor + width > area.right() + 1 and line_height > 0:
+                    cursor = area.x()
+                    y += line_height + self._spacing
+                    line_height = 0
+                if apply:
+                    item.setGeometry(QRect(QPoint(cursor, y), hint))
+                cursor += width + self._spacing
+            line_height = max(line_height, height)
         return y + line_height - rect.y() + margins.bottom()
 
 
@@ -137,6 +172,13 @@ class _AppChip(QPushButton):
     crashed on it. A pool of chips costs less than a rebuild anyway.
     """
 
+    #: What the chip needs at its smallest: the close mark, its padding and a
+    #: couple of characters. It is the floor the field is allowed to shrink to,
+    #: so a long executable name can never push the widget out of its column.
+    MIN_WIDTH = 64
+    #: Room the close mark and the button's own padding take from the text.
+    CLOSE_WIDTH = 34
+
     def __init__(self, on_remove) -> None:
         super().__init__()
         self.setObjectName("Chip")
@@ -144,19 +186,44 @@ class _AppChip(QPushButton):
         self.setCursor(Qt.PointingHandCursor)
         self._on_remove = on_remove
         self._app = ""
+        self._room = 0
+        # A button's default policy makes its own size hint its minimum, which
+        # would hand the field a floor as wide as the longest name. Preferred
+        # lets it shrink to its minimum hint, and the row wraps or elides there.
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         self.clicked.connect(self._clicked)
 
     @property
     def app(self) -> str:
         return self._app
 
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt's own name
+        return QSize(self.MIN_WIDTH, super().minimumSizeHint().height())
+
+    def set_room(self, width: int) -> None:
+        """The most this chip may take, so its name can be elided to fit."""
+        self._room = max(0, int(width))
+        self.setMaximumWidth(self._room or _NO_LIMIT)
+        self._apply_text()
+
     def set_app(self, executable: str, icon: QIcon | None) -> None:
         self._app = executable
-        self.setText(f"{executable}  ×")
         self.setToolTip(tr("study.apps_remove", app=executable))
         self.setIcon(icon or QIcon())
         if icon is not None:
             self.setIconSize(QSize(16, 16))
+        self._apply_text()
+
+    def _apply_text(self) -> None:
+        """The name, elided to the room the chip has; the × always survives."""
+        name = self._app
+        room = self._room or _NO_LIMIT
+        text = f"{name}  ×"
+        metrics = self.fontMetrics()
+        budget = room - self.CLOSE_WIDTH
+        if budget > 0 and metrics.horizontalAdvance(text) > budget:
+            text = f"{metrics.elidedText(name, Qt.ElideRight, budget)}  ×"
+        self.setText(text)
 
     def _clicked(self) -> None:
         if self._app:
@@ -259,8 +326,10 @@ class AppChips(QWidget):
             chip = _AppChip(self.remove)
             self._pool.append(chip)
             self.chip_row.addWidget(chip)
+        room = self._room()
         for chip, executable in zip(self._pool, self._values):
             chip.set_app(executable, self._icon(executable))
+            chip.set_room(room)
             chip.setVisible(True)
         for chip in self._pool[len(self._values):]:
             chip.setVisible(False)
@@ -285,6 +354,17 @@ class AppChips(QWidget):
         """The chips on show, in the order they are drawn."""
         return list(self._shown)
 
+    def _room(self) -> int:
+        """How wide one chip may be: the field's own width, never more."""
+        return max(_AppChip.MIN_WIDTH, self.width())
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt's own name
+        super().resizeEvent(event)
+        room = self._room()
+        for chip in self._shown:
+            chip.set_room(room)
+        self._fit_height()
+
     def _fit_height(self) -> None:
         """Ask the wrapping layout how tall it is at this width.
 
@@ -296,10 +376,6 @@ class AppChips(QWidget):
             self.setMinimumHeight(0)
             return
         self.setMinimumHeight(self.chip_row.heightForWidth(max(self.width(), 240)))
-
-    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt's own name
-        super().resizeEvent(event)
-        self._fit_height()
 
     def _icon(self, executable: str) -> QIcon | None:
         """The app's own icon, read once and cached in the profile."""

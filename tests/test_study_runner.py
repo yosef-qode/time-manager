@@ -133,8 +133,11 @@ def test_a_sitting_whose_time_came_is_ready_and_not_running():
     ready = active_session(plan, datetime(2026, 12, 21, 16, 30).astimezone())
     assert ready is not None and ready.ready is True
     assert ready.elapsed_seconds == 0 and ready.remaining_seconds == 3600
-    # Its window is its own length: past that it was never started.
-    assert active_session(plan, datetime(2026, 12, 21, 17, 0).astimezone()) is None
+    # Past its own clock window it is still waiting, not spent: the press is
+    # still his to give, and it still gets the whole length from it.
+    still = active_session(plan, datetime(2026, 12, 21, 18, 30).astimezone())
+    assert still is not None and still.ready is True
+    assert still.remaining_seconds == 3600
 
 
 def test_a_press_later_than_the_clock_time_still_gets_the_full_length():
@@ -223,10 +226,12 @@ def test_machine_announces_then_waits_for_the_press_before_closing(db):
 
 def test_machine_releases_at_the_end(db):
     db.add_study_session(session())
-    clock = FakeClock(datetime(2026, 12, 21, 16, 30))
+    clock = FakeClock(datetime(2026, 12, 21, 16, 0))
     runner = machine(db, clock)
     runner.tick(snapshot())
-    clock.advance(1800)  # 17:00, the session is over
+    runner.start_session()  # a sitting only runs once he presses
+    runner.tick(snapshot())
+    clock.advance(3600)  # 17:00, the session is over
     tick = runner.tick(snapshot((10, "discord.exe")))
     assert tick.phase is SessionPhase.IDLE
     assert tick.ended_now is True

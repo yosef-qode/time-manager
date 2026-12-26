@@ -772,6 +772,9 @@ class SessionRow:
     #: True when the queue has not reached this sitting yet. It is not missed
     #: and it is not late: it is waiting for the sitting before it to end.
     waiting_turn: bool = False
+    #: The same wait without a queue: a sitting whose clock time has gone by,
+    #: sitting behind one that is already waiting for his press.
+    waiting_behind: bool = False
     #: True when he skipped this sitting: it will not run, and the queue has
     #: already moved past it.
     skipped: bool = False
@@ -830,6 +833,12 @@ def sessions_view(snapshot, now: datetime | None = None) -> SessionsView:
     # sits in the day. Without it the screen falls back to clock times, which is
     # the fixed-window behaviour every profile had before the option existed.
     sequence = getattr(snapshot, "study_sequence", None) or {}
+    # Sittings he skipped today: they keep their place and say so, instead of
+    # waiting for a press that is never coming.
+    skipped_keys = getattr(snapshot, "study_skipped", None) or set()
+    # Sittings he has pressed Start on. Without the queue, a sitting past its
+    # clock time that is not here never ran: it is waiting, not finished.
+    started_keys = getattr(snapshot, "study_started", None) or set()
 
     today: list[SessionRow] = []
     missed: list[SessionRow] = []
@@ -872,6 +881,8 @@ def sessions_view(snapshot, now: datetime | None = None) -> SessionsView:
                 row = replace(row, skipped=True)
             if not slot.get("done"):
                 row = replace(row, can_skip=True)
+        if not slot and session_key(item) in skipped_keys:
+            row = replace(row, skipped=True)
         if day < today_key:
             # An older sitting that never ran keeps its place in history but
             # says so: "not started", never a finished sitting that did nothing.
@@ -883,14 +894,30 @@ def sessions_view(snapshot, now: datetime | None = None) -> SessionsView:
                 done = bool(slot.get("done"))
             else:
                 done = _minutes(start) + duration // 60 <= now.hour * 60 + now.minute
-            if row.active or not done:
+            # Recorded time is proof it ran; the stored press is the precise
+            # answer. Either one means the sitting is not waiting for a press.
+            ran = session_key(item) in started_keys or bool(row.focus_label)
+            late_and_unstarted = (
+                not slot and not row.active and not row.skipped and done and not ran
+            )
+            if late_and_unstarted:
+                # Its clock time has gone by and it has not started: it is not
+                # missed, it is waiting behind the one that is. Late is still
+                # late, and the press still gives it its whole length.
+                today.append(replace(row, waiting_turn=True, waiting_behind=True,
+                                     can_skip=True))
+            elif row.active or row.skipped or not done:
+                if row.active and row.ready:
+                    # The one holding for his press is the one he may want to
+                    # pass: skipping it is how the next one gets its turn.
+                    row = replace(row, can_skip=True)
                 today.append(row)
-            elif not row.focus_label:
-                # Its window is over and nothing was ever recorded for it: it
-                # never started. Under Finished it read as if it had run.
-                missed.append(row := replace(row, not_started=True))
-            else:
+            elif ran:
                 past.append(row)
+            else:
+                # It ran and nothing was recorded: under Finished it read as a
+                # sitting that did nothing, so it says "not started" instead.
+                missed.append(replace(row, not_started=True))
         else:
             upcoming.append(row)
 

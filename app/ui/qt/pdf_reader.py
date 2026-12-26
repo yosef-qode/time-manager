@@ -98,7 +98,12 @@ class StudyPdfWindow(QMainWindow):
         self._fit_zoom: float | None = None
 
         self.setWindowTitle(f"{session.subject} · {session.name}")
+        # The reader is a top-level window of its own, so it takes the same rule
+        # as every other one: fit the screen it opens on, then centre.
+        from app.ui.qt.sizing import fit_and_centre
+
         self.resize(980, 760)
+        fit_and_centre(self)
 
         # ---- the PDF engine (built before the layout that hosts it) ---------
         self.view = QPdfView()

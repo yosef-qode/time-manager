@@ -101,6 +101,7 @@ class SessionRowWidget(QFrame):
         self._not_started = False
         self._scheduled_label = ""
         self._waiting_turn = False
+        self._waiting_behind = False
         self._skipped = False
 
     def set_row(self, row: viewmodel.SessionRow) -> None:
@@ -122,14 +123,13 @@ class SessionRowWidget(QFrame):
         self.edited_chip.setToolTip(tr("study.edited_hint"))
         self._scheduled_label = row.scheduled_label
         self._waiting_turn = bool(row.waiting_turn)
+        self._waiting_behind = bool(row.waiting_behind)
         self.queue_chip.setVisible(bool(row.shifted) or self._waiting_turn)
         self.queue_chip.setText(
             tr("study.skipped") if self._skipped
             else tr("study.waiting_turn") if self._waiting_turn
             else tr("study.shifted_badge"))
-        self.queue_chip.setToolTip(
-            tr("study.waiting_turn_hint") if self._waiting_turn
-            else tr("study.shifted_hint", time=row.scheduled_label))
+        self.queue_chip.setToolTip(self._waiting_tooltip(row.scheduled_label))
         self.state_chip.setVisible(row.active or self._not_started)
         if row.active or self._not_started:
             self.state_chip.setText(self._chip_text())
@@ -160,12 +160,19 @@ class SessionRowWidget(QFrame):
             tr("study.skipped") if self._skipped
             else tr("study.waiting_turn") if self._waiting_turn
             else tr("study.shifted_badge"))
-        self.queue_chip.setToolTip(
-            tr("study.waiting_turn_hint") if self._waiting_turn
-            else tr("study.shifted_hint", time=self._scheduled_label))
+        self.queue_chip.setToolTip(self._waiting_tooltip(self._scheduled_label))
         self.focus_label.setToolTip(tr("study.focus_note"))
         if self.state_chip.isVisible():
             self.state_chip.setText(self._chip_text())
+
+    def _waiting_tooltip(self, scheduled_label: str) -> str:
+        """Why this sitting is not running, in the words that fit the mode."""
+        if self._waiting_behind:
+            # No queue: it is behind the sitting that is itself waiting for him.
+            return tr("study.waiting_behind_hint")
+        if self._waiting_turn:
+            return tr("study.waiting_turn_hint")
+        return tr("study.shifted_hint", time=scheduled_label)
 
     def _chip_text(self) -> str:
         if self._not_started:

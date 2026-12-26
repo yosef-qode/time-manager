@@ -219,19 +219,24 @@ def test_a_restart_long_into_the_wait_says_nothing_either(db):
 
 
 # ------------------------------------------------------ never pressed at all
-def test_a_sitting_he_never_started_is_spent_at_the_end_of_its_window(db):
+def test_a_sitting_he_never_started_waits_until_the_day_is_over(db):
+    """Late is late, not missed: it waits for his press until midnight."""
     db.add_study_session(session())
     plan = [session()]
     assert active_session(plan, datetime(2026, 12, 21, 16, 59).astimezone()) is not None
-    assert active_session(plan, datetime(2026, 12, 21, 17, 0).astimezone()) is None
-    # It was never started, so it reads as not started in the list: the
-    # bookkeeping did not change, only the reason it never ran.
-    clock = FakeClock(datetime(2026, 12, 21, 18, 0))
+    late = active_session(plan, datetime(2026, 12, 21, 17, 0).astimezone())
+    assert late is not None and late.ready is True
+    assert late.remaining_seconds == 3600
+    assert active_session(plan, datetime(2026, 12, 21, 23, 59).astimezone()) is not None
+    # The next day it is behind him: nothing carries over, and it reads as a
+    # sitting that never started.
+    assert active_session(plan, datetime(2026, 12, 22, 0, 5).astimezone()) is None
+    clock = FakeClock(datetime(2026, 12, 22, 9, 0))
     view = sessions_view(SimpleNamespace(
         study_sessions=[item.to_dict() for item in plan],
         study_activity={}, study_active=None, study_next=None,
     ), clock.local_now())
-    assert [row.not_started for row in view.missed] == [True]
+    assert [row.not_started for row in view.past] == [True]
 
 
 def test_press_does_nothing_when_nothing_is_waiting(db):

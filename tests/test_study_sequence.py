@@ -534,12 +534,14 @@ def test_skip_a_sitting_the_queue_has_not_reached(db):
     assert tick.active is not None and tick.active.session.start_time == "16:00"
 
 
-def test_skip_needs_the_queue(db):
+def test_skip_works_without_the_queue_too(db):
+    """A past-due sitting would otherwise hold the whole day in front of him."""
     db.add_study_session(session())
     clock = FakeClock(datetime(2026, 12, 21, 16, 0))
     runner = machine(db, clock)
     runner.tick(present())
-    assert runner.skip(session_key(db.list_study_sessions()[0])) is False
+    assert runner.skip(session_key(db.list_study_sessions()[0])) is True
+    assert runner.tick(present()).active is None
 
 
 def test_skip_survives_a_restart(db):

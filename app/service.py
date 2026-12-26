@@ -53,6 +53,7 @@ from app.core.study.library import LibraryError, StudyLibrary
 from app.core.study.models import (
     RECURRENCE_WEEKLY,
     StudyMode,
+    normalize_website_policy,
     StudySchedule,
     StudySession,
 )
@@ -193,6 +194,12 @@ class Snapshot:
     #: Per-sitting focus totals, keyed "date|start|subject|name". Absent means
     #: the sitting has no recorded estimate yet, which is not the same as zero.
     study_activity: dict[str, dict] = field(default_factory=dict)
+    #: The sittings he skipped today, by key. A skipped sitting keeps its place
+    #: in the plan and is drawn as skipped instead of waiting for him.
+    study_skipped: set[str] = field(default_factory=set)
+    #: The sittings he has pressed Start on, by key. A sitting past its clock
+    #: time that is not in here never ran: it is waiting, not finished.
+    study_started: set[str] = field(default_factory=set)
 
     def to_dict(self) -> dict:
         """JSON-safe projection for `--status-json` and the GUI."""
@@ -1369,6 +1376,7 @@ class AgentService:
         name: str | None = None,
         allowed_apps: list[str] | tuple[str, ...] | None = None,
         allowed_domains: list[str] | tuple[str, ...] | None = None,
+        website_policy: str | None = None,
     ) -> list[str]:
         """Edit one sitting in place; returns problem keys, empty when saved.
 
@@ -1412,6 +1420,11 @@ class AgentService:
             changes["counted_domains"] = tuple(
                 host for host in session.counted_domains if host in domains
             )
+        if website_policy is not None:
+            # The editor has the field, so the service takes it: a save that
+            # silently dropped one of the dialog's own values is how editing
+            # broke once already (a keyword the service did not accept).
+            changes["website_policy"] = normalize_website_policy(website_policy)
         if not changes:
             return []
 
@@ -1664,6 +1677,10 @@ class AgentService:
                         if slot.session.id is not None
                     }
                 snap.study_activity = self.db.list_study_activity()
+                snap.study_skipped = {key for key, state in pauses.items()
+                                      if state.skipped_at}
+                snap.study_started = {key for key, state in pauses.items()
+                                      if state.started_at}
             except Exception:  # noqa: BLE001 - a broken plan must not hide status
                 log.debug("Could not read the study sessions.", exc_info=True)
 

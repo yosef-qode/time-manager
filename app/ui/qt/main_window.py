@@ -39,7 +39,7 @@ from app.ui.qt.appearance import appearance_manager, apply_theme_for, theme_choi
 from app.ui.qt.icons import (FaviconFetcher, IconCache, app_icon,
                              executable_icon_key, nav_icon, resolve_executable,
                              running_executable_paths)
-from app.ui.qt.sizing import fit_window_to_screen
+from app.ui.qt.sizing import centre_on_screen, fit_window_to_screen
 from app.ui.qt.language import (apply_language_for, language_choices,
                                 language_manager, language_name)
 from app.ui.qt.widgets import (Chip, EmptyState, Panel, RuleCard, SecurityBanner,
@@ -477,40 +477,35 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------- geometry
     def _restore_geometry(self) -> None:
-        """Last size and position if they still fit, else a compact default."""
+        """The size he last chose, fitted to this screen, then centred.
+
+        The stored value is a whole geometry, and its position is deliberately
+        dropped: the window opens in the middle every launch. Its size is kept,
+        because that is what he chose about how much he wants to see, and it is
+        clamped to the screen he is on now so a size from a bigger display
+        cannot run off the edge.
+        """
         stored = None
         try:
             if self.service.db is not None:
                 stored = self.service.db.get_setting("window_geometry")
         except Exception:  # noqa: BLE001 - a broken row must not block the window
             stored = None
+        size = None
         if stored:
             try:
                 geometry = QByteArray.fromBase64(str(stored).encode("ascii"))
                 if self.restoreGeometry(geometry):
-                    self._clamp_to_screen()
-                    return
+                    size = self.size()
             except Exception:  # noqa: BLE001
                 log.debug("Stored window geometry is unusable.", exc_info=True)
         fit_window_to_screen(
-            self, preferred=(1040, 680), minimum=(880, 540), margins=(60, 90),
+            self,
+            preferred=(size.width(), size.height()) if size is not None else (1040, 680),
+            minimum=(880, 540), margins=(60, 90),
         )
-
-    def _clamp_to_screen(self) -> None:
-        """A window remembered from a bigger display must stay reachable."""
-        screen = self.screen() or QGuiApplication.primaryScreen()
-        if screen is None:
-            return
-        available = screen.availableGeometry()
-        # The stored geometry wins on size, but never past the screen: the
-        # helper's clamp is the same rule the first open uses.
-        width = min(self.width(), available.width())
-        height = min(self.height(), available.height())
-        self.setMinimumSize(min(880, available.width()), min(540, available.height()))
-        self.resize(width, height)
-        x = min(max(self.x(), available.left()), available.right() - width + 1)
-        y = min(max(self.y(), available.top()), available.bottom() - height + 1)
-        self.move(x, y)
+        # Where it opens is not the stored position: it is the middle.
+        centre_on_screen(self)
 
     def _remember_geometry(self) -> None:
         try:
@@ -602,10 +597,36 @@ class MainWindow(QMainWindow):
         if session is None:
             return
 
+        dialog = SessionEditDialog(
+            session, self._study_save_callback(session_id), self,
+            books=BookPicker(self.service),
+        )
+        if dialog.exec() == SessionEditDialog.Accepted:
+            self.refresh_sessions()
+
+    def _study_save_callback(self, session_id: int):
+        """What the editor's Save button runs, named field by named field.
+
+        Not `**values`: the dialog hands over a dictionary, and a dictionary
+        passes straight through a signature check, so a field the service does
+        not accept became a TypeError inside a slot - the dialog stayed open
+        with his edit in it and no message, which is exactly what he reported
+        on 26 Dec. Spelled out here, a field that does not exist is an error at
+        the call site, in the test that drives this dialog, not at his desk.
+        """
+
         def save(values: dict) -> list[str]:
-            repeat = values.pop("repeat", "once")
-            weekdays = values.pop("weekdays", [])
-            problems = self.service.update_study_session(session_id, **values)
+            repeat = values.get("repeat", "once")
+            weekdays = values.get("weekdays") or []
+            problems = self.service.update_study_session(
+                session_id,
+                start_time=values.get("start_time"),
+                duration_minutes=values.get("duration_minutes"),
+                name=values.get("name"),
+                allowed_apps=values.get("allowed_apps"),
+                allowed_domains=values.get("allowed_domains"),
+                website_policy=values.get("website_policy"),
+            )
             if problems:
                 return problems
             if repeat == "weekly":
@@ -614,9 +635,7 @@ class MainWindow(QMainWindow):
                 return self.service.repeat_study_session(session_id, weekdays)
             return []
 
-        dialog = SessionEditDialog(session, save, self, books=BookPicker(self.service))
-        if dialog.exec() == SessionEditDialog.Accepted:
-            self.refresh_sessions()
+        return save
 
     def _continue_study_break(self) -> None:
         """He pressed the ring: start the sitting, start the break, or continue.

@@ -1,7 +1,7 @@
 """The study sessions screen: grouping (today first) and the real widgets."""
 
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -60,21 +60,28 @@ def test_a_sitting_that_ran_today_moves_to_history():
     assert view.past[0].not_started is False
 
 
-def test_a_sitting_that_never_started_is_not_shown_as_finished():
-    """Its window is over and nothing was ever recorded: it did not run.
+def test_a_sitting_that_never_started_waits_instead_of_being_missed():
+    """Its window is over and nothing was ever recorded: it is late, not gone.
 
-    It used to appear under Finished as if it had, which is the display bug
-    this covers. It now has its own group and says "not started" on the row.
+    It used to appear under Finished as if it had run, then under its own
+    "not started" group. Now it stays on the day as waiting for his press, and
+    it only becomes missed when the date moves on.
     """
     snapshot = Snapshot(study_sessions=[
         item(id=1, start_time="08:00", duration_seconds=1800),
         item(id=2, start_time="16:00"),
     ], study_count=2)
     view = viewmodel.sessions_view(snapshot, NOW)
-    assert [row.session_id for row in view.today] == [2]
-    assert [row.session_id for row in view.missed] == [1]
-    assert view.missed[0].not_started is True
+    assert [row.session_id for row in view.today] == [1, 2]
+    assert view.today[0].waiting_behind is True
+    assert view.today[0].can_skip is True
+    assert view.missed == ()
     assert view.past == ()
+
+    # The next day it is history, and it says it never started.
+    later = viewmodel.sessions_view(snapshot, NOW + timedelta(days=1))
+    assert later.today == () and later.missed == ()
+    assert {row.session_id: row.not_started for row in later.past} == {1: True, 2: True}
 
 
 def test_active_session_gets_the_banner_and_the_chip():

@@ -8,11 +8,14 @@ screen can say it no longer matches the plan.
 
 from __future__ import annotations
 
+import logging
 from typing import Callable
 
 from pathlib import Path
 
 from PySide6.QtCore import Qt
+logger = logging.getLogger(__name__)
+
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -349,7 +352,14 @@ class SessionEditDialog(QDialog):
         }
 
     def _save(self) -> None:
-        self.problems = list(self._on_save(self.values()) or [])
+        try:
+            problems = self._on_save(self.values())
+        except Exception:  # a crash in the save must never look like "nothing happened"
+            logger.exception("saving the sitting failed")
+            self.problems = ["study.problem.save_failed"]
+            self.message.setText(tr(self.problems[0]))
+            return
+        self.problems = list(problems or [])
         if self.problems:
             self.message.setText(tr(self.problems[0]))
             return

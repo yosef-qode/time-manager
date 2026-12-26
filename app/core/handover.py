@@ -90,6 +90,13 @@ def sitting_running(db_path: Path | str, *, now=None) -> bool:
     finally:
         conn.close()
 
+    from app.core.study.models import StudyPauseState
+
+    stored = {str(row[0]): StudyPauseState(
+        paused_since=str(row[1]) if row[1] else None,
+        break_ends_at=str(row[2]) if row[2] else None,
+        started_at=str(row[3]) if row[3] else None,
+    ) for row in states}
     sessions = []
     for row in rows:
         if not row[6]:
@@ -108,20 +115,12 @@ def sitting_running(db_path: Path | str, *, now=None) -> bool:
     # No blanket except here: a row that cannot be built already counted as a
     # sitting above, and a programming error must surface as one instead of
     # quietly answering "a sitting is running" for every profile.
-    if active_session(sessions, now) is not None:
+    # A sitting begins at his press, and the press is stored before this is
+    # ever asked. One that is merely waiting for that press is not work in
+    # progress: it holds nothing open and closing the app would lose nothing.
+    active = active_session(sessions, now, stored)
+    if active is not None and not active.ready:
         return True
-    # `active_session` only knows a sitting has begun once the running copy has
-    # written its state row, which it does a moment after the clock time. The
-    # clock window is the second, independent answer: between its start and its
-    # end a sitting counts as running even if nothing has been written yet.
-    for session in sessions:
-        try:
-            started = datetime.fromisoformat(
-                f"{session.date}T{session.start_time}").astimezone()
-        except ValueError:
-            return True
-        if started <= now < started + timedelta(seconds=session.duration_seconds):
-            return True
     # A paused sitting has no active clock but is still his work in progress.
     return any(row[1] for row in states)
 

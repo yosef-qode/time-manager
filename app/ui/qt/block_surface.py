@@ -108,7 +108,9 @@ class BlockSurface(QWidget):
         if screen is None:
             screen = QApplication.primaryScreen()
         if screen is not None:
-            self.setGeometry(screen.geometry())
+            # The usable area, not the whole screen: a cover that reaches under
+            # the taskbar hides the clock and the tray with it.
+            self.setGeometry(screen.availableGeometry())
         self.raise_()
         self.show()
 

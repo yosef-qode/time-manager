@@ -20,8 +20,8 @@ from PySide6.QtCore import QEvent, QObject
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QDialog, QWidget
 
-__all__ = ["fit_window_to_screen", "available_rect", "centre_on_screen",
-           "centre_main_window", "centre_dialogs"]
+__all__ = ["fit_window_to_screen", "available_rect", "fit_and_centre",
+           "centre_on_screen", "centre_main_window", "centre_dialogs"]
 
 
 def _screen_for(window: QWidget):
@@ -74,6 +74,35 @@ def fit_window_to_screen(
 
 
 # ------------------------------------------------------------------ centring
+def fit_and_centre(window: QWidget, *, reference: QWidget | None = None) -> None:
+    """Shrink `window` to the screen it belongs on, then put it in the middle.
+
+    The rule for every window the app shows: no part of it is ever outside the
+    screen. A window that is bigger than the available area comes down to it
+    first - a minimum larger than the screen comes down with it, or the window
+    could not shrink at all - and only then is it centred.
+    """
+    screen = _screen_for(reference if reference is not None else window)
+    if screen is None:
+        return
+    available = screen.availableGeometry()
+    # The window's own frame - its border and title bar - is outside the size
+    # it reports, and it is still on the screen. A window sized to the whole
+    # available area without this opens a few pixels past the edge.
+    frame = window.frameGeometry()
+    room_width = max(1, available.width() - max(0, frame.width() - window.width()))
+    room_height = max(1, available.height() - max(0, frame.height() - window.height()))
+    minimum = window.minimumSize()
+    if minimum.width() > room_width or minimum.height() > room_height:
+        window.setMinimumSize(min(minimum.width(), room_width),
+                              min(minimum.height(), room_height))
+    width = min(window.width(), room_width)
+    height = min(window.height(), room_height)
+    if (width, height) != (window.width(), window.height()):
+        window.resize(width, height)
+    centre_on_screen(window, reference=reference)
+
+
 def centre_on_screen(window: QWidget, *, reference: QWidget | None = None) -> None:
     """Put `window` in the middle of the screen it belongs on.
 
@@ -103,25 +132,20 @@ def centre_on_screen(window: QWidget, *, reference: QWidget | None = None) -> No
     window.move(x, y)
 
 
-def centre_main_window(window: QWidget, db) -> bool:
-    """Centre the main window only when it has no remembered position.
+def centre_main_window(window: QWidget, db=None) -> bool:
+    """Centre the main window on every launch, whatever it remembers.
 
-    The trap this avoids: `restoreGeometry` is how he gets his window back
-    where he left it, on the monitor he left it on. Centring unconditionally
-    would undo that on every launch, so a profile that already stores a
-    geometry keeps it and only the first open is centred.
+    A remembered position is not honoured any more: the window opens in the
+    middle of the screen it belongs on, every time. The size it remembers is
+    still applied (and still clamped to the screen), because a size he chose is
+    a choice about how much he wants to see, not about where the window sits.
 
-    Returns True when it centred the window.
+    `db` is kept in the signature so callers that pass it keep working; the
+    decision no longer depends on it.
+
+    Returns True: the window was centred.
     """
-    stored = None
-    try:
-        if db is not None:
-            stored = db.get_setting("window_geometry")
-    except Exception:  # noqa: BLE001 - a broken row must not block the window
-        stored = None
-    if stored:
-        return False
-    centre_on_screen(window)
+    fit_and_centre(window)
     return True
 
 
@@ -139,7 +163,7 @@ class _DialogCentring(QObject):
                 and isinstance(watched, QDialog)
                 and not watched.property("tm_centred")):
             watched.setProperty("tm_centred", True)
-            centre_on_screen(watched, reference=watched.parentWidget())
+            fit_and_centre(watched, reference=watched.parentWidget())
         return False
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from PySide6.QtGui import QAction, QActionGroup
+from PySide6.QtGui import QAction, QActionGroup, QGuiApplication
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from app.i18n import tr
@@ -112,8 +112,28 @@ class TrayController:
             from PySide6.QtGui import QCursor
 
             self.popup.move(QCursor.pos())
+        # Beside the icon, but never past the edge of the screen: a panel near
+        # the bottom-right corner used to hang off it.
         self.popup.show()
+        self._keep_on_screen()
         self.popup.raise_()
+
+    def _keep_on_screen(self) -> None:
+        """Move the popup back inside the available area, without centring it.
+
+        The panel belongs beside the icon, not in the middle: only its edges
+        are corrected here.
+        """
+        screen = self.popup.screen() or QGuiApplication.primaryScreen()
+        if screen is None:
+            return
+        available = screen.availableGeometry()
+        frame = self.popup.frameGeometry()
+        x = max(available.left(), min(frame.left(),
+                                      available.right() - frame.width() + 1))
+        y = max(available.top(), min(frame.top(),
+                                     available.bottom() - frame.height() + 1))
+        self.popup.move(x, y)
 
     def show_window(self) -> None:
         self.window.showNormal()
