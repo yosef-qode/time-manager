@@ -418,9 +418,10 @@ class MainWindow(QMainWindow):
         self.service.set_study_probe(self._study_probe)
 
         # ------------------------------------------------------------ statusbar
+        # The bar carries the profile path and nothing else. The pulse line it
+        # used to show (ticks, browser) is the tray tooltip's job: the same
+        # words, out of the way of the window.
         self.setStatusBar(QStatusBar())
-        self.status_label = QLabel("")
-        self.statusBar().addWidget(self.status_label)
         self.path_label = QLabel("")
         self.statusBar().addPermanentWidget(self.path_label)
 
@@ -1150,7 +1151,6 @@ class MainWindow(QMainWindow):
             f"{snapshot.day} · {viewmodel.format_reset(self.service.clock.local_now())}"
             f" · v{snapshot.agent_version}"
         )
-        self.status_label.setText(viewmodel.status_line(snapshot))
         self.path_label.setText(snapshot.db_path)
         self.path_label.setToolTip(tr("mw.tooltip_profile", path=snapshot.profile_dir))
 

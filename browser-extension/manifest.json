@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Time Manager Companion",
-  "version": "1.8.12",
+  "version": "1.8.13",
   "description": "Reports the active tab's domain to the local Time Manager agent and blocks sites when a limit is reached. Local only, no cloud, no telemetry.",
   "minimum_chrome_version": "116",
   "permissions": ["tabs", "storage", "alarms", "favicon"],

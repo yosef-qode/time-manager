@@ -1,3 +1,3 @@
 """Time Manager desktop agent."""
 
-__version__ = "1.8.12"  # a sitting announces its start and waits for his press
+__version__ = "1.8.13"  # the status bar carries the profile path, not the pulse line

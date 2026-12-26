@@ -338,6 +338,24 @@ def test_settings_dialog_backs_up_on_demand(qapp, service, monkeypatch, tmp_path
 
 
 # -------------------------------------------------------------------- tray
+def test_the_status_bar_carries_the_profile_path_and_nothing_else(window):
+    """The pulse line (ticks, browser) belongs to the tray tooltip, not the bar.
+
+    It sat under the sidebar as furniture and he asked for it to go; the tray
+    still says the same words in its tooltip.
+    """
+    from app.ui import viewmodel
+
+    window.refresh()
+    bar = window.statusBar()
+    assert window.path_label.text()
+    assert not hasattr(window, "status_label")
+    texts = [label.text() for label in bar.findChildren(type(window.path_label))]
+    assert texts == [window.path_label.text()]
+    # The words still exist, where they were always built from.
+    assert viewmodel.status_line(window.service.snapshot())
+
+
 def test_tray_menu_offers_pause_resume_and_quit(qapp, service):
     win = MainWindow(service, tray=None)
     tray = TrayController(win, service)
