@@ -13,6 +13,8 @@ may now be gone.
 
 from __future__ import annotations
 
+import logging
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFrame, QHBoxLayout,
                                QLabel, QPushButton, QScrollArea, QVBoxLayout,
@@ -31,6 +33,8 @@ __all__ = ["ManagePlansDialog"]
 def _book_name(path: str) -> str:
     return str(path or "").replace("\\", "/").rsplit("/", 1)[-1]
 
+
+log = logging.getLogger(__name__)
 
 class PlanRowWidget(QFrame):
     """One plan: what it is, what it has ahead, and the two buttons."""
@@ -242,6 +246,16 @@ class ManagePlansDialog(QDialog):
             self.notice_label.setVisible(True)
             # The way back sits under the notice, where he would think of it.
             self.ask_again_button.setVisible(True)
-        self._service.delete_study_schedule(schedule_id)
+        try:
+            self._service.delete_study_schedule(schedule_id)
+        except Exception as exc:  # noqa: BLE001 - a failed delete must be seen
+            # The dialog acted on the service with nothing around the call: a
+            # raise here vanished into the slot and the plan stayed, looking
+            # exactly like a delete that worked.
+            log.warning("Deleting a plan failed.", exc_info=True)
+            self.notice_label.setText(tr("plans.delete_failed", error=str(exc)))
+            self.notice_label.setVisible(True)
+            self.reload()
+            return
         self.reload()
         self.changed.emit()

@@ -657,6 +657,12 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------- study reader + sound
     def _sync_study(self, snapshot) -> None:
         """Open the reader for a running session, close it when it ends."""
+        # Once a day, and free on every other tick: sittings whose date has gone
+        # without a press are closed as passed, and he hears about them once.
+        try:
+            self.service.announce_passed_sittings()
+        except Exception:  # noqa: BLE001 - a notice must not stop the tick
+            pass
         active = getattr(snapshot, "study_active", None)
         if not isinstance(active, dict):
             if self._study_window is not None:

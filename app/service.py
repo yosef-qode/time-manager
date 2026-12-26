@@ -98,6 +98,9 @@ log = logging.getLogger(__name__)
 #: weeks: long enough that a holiday never leaves the plan empty, short enough
 #: that editing a rule does not rewrite a year of rows.
 STUDY_HORIZON_DAYS = 56
+#: The sittings he has already been told went by without him: written once, so
+#: the notice never repeats on a later launch.
+PASSED_ANNOUNCED = "study.passed_announced"
 
 
 @dataclass
@@ -408,6 +411,9 @@ class AgentService:
         self._watchdog_status: dict = {}
         self._ready = False
         self._notifier = notifier
+        # The date the passed-sittings sweep last ran on: the tick calls the
+        # sweep every second and it must cost a comparison, not a table read.
+        self._passed_checked_on = ""
         self._source = source
         self._controller = controller
         self.started_mono: float | None = None
@@ -1050,6 +1056,68 @@ class AgentService:
     def set_study_away_pause_seconds(self, seconds: int) -> None:
         if self.db is not None:
             self.db.set_setting("study_away_pause_seconds", max(0, int(seconds)))
+
+    def announce_passed_sittings(self) -> list[str]:
+        """Tell him once about sittings whose day ended before he started them.
+
+        A sitting he never pressed, on a date that has gone, is closed as
+        passed: it is not waiting for him any more. He hears about it once -
+        one notification naming it, or one carrying the count when several went
+        by while the app was closed - and never again, because the keys are
+        written down in the same call that notifies. A sitting he skipped is his
+        own decision and is not announced; neither is one with recorded time.
+
+        Cheap to call on every tick: it looks at the date and returns at once
+        when it has already checked that day.
+        """
+        if self.db is None:
+            return []
+        today = self.clock.local_now().astimezone().date().isoformat()
+        if self._passed_checked_on == today:
+            return []
+        self._passed_checked_on = today
+        try:
+            announced = set(self.db.get_setting(PASSED_ANNOUNCED, []) or [])
+            pauses = self.db.list_study_states()
+            activity = self.db.list_study_activity()
+            fresh: list[tuple[str, StudySession]] = []
+            for session in self.db.list_study_sessions():
+                if session.date >= today or not session.enabled:
+                    continue
+                key = session_key(session)
+                if key in announced:
+                    continue
+                state = pauses.get(key)
+                if state is not None and (state.started_at or state.skipped_at):
+                    continue
+                if activity.get(key):
+                    # Recorded time is proof it ran, whatever the row's state.
+                    continue
+                fresh.append((key, session))
+        except Exception:  # noqa: BLE001 - a broken plan must not break the tick
+            log.debug("Could not read the sittings that passed.", exc_info=True)
+            return []
+        if not fresh:
+            return []
+        keys = [key for key, _ in fresh]
+        self.db.set_setting(PASSED_ANNOUNCED, sorted(announced | set(keys)))
+        self._notify_passed([session for _, session in fresh])
+        return keys
+
+    def _notify_passed(self, passed: list[StudySession]) -> None:
+        from app.i18n import tr
+
+        notifier = self._notifier
+        if notifier is None:
+            return
+        if len(passed) == 1:
+            body = tr("study.passed_body_one", name=passed[0].name)
+        else:
+            body = tr("study.passed_body_many", count=len(passed))
+        try:
+            notifier.notify(tr("study.passed_title"), body, urgent=False)
+        except Exception:  # noqa: BLE001 - a failed toast must not stop the app
+            log.warning("Could not deliver the passed-sittings notice.", exc_info=True)
 
     def study_sessions_in_sequence(self) -> bool:
         """Whether sittings run as a queue instead of against clock windows."""
