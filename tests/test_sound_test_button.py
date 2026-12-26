@@ -1,6 +1,7 @@
 """A Play button for the study sound, so choosing one does not need a sitting."""
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -149,7 +150,9 @@ def test_the_audio_output_is_still_alive_after_the_method_returns(dialog, monkey
     monkeypatch.setattr(dialog.page, "_sound_to_test", lambda: str(sound))
 
     dialog.page._test_sound()
-    assert played == [str(sound)]
+    # QUrl.toLocalFile() answers with forward slashes even on Windows, so the
+    # comparison is made on paths, not on strings.
+    assert [Path(item) for item in played] == [sound]
     # The page holds the output, and the player is pointed at it.
     assert dialog.page._test_audio is not None
     assert dialog.page._test_player.audioOutput() is dialog.page._test_audio
@@ -164,12 +167,12 @@ def test_the_test_button_plays_the_file_chosen_in_the_dialog(dialog, tmp_path, m
     monkeypatch.setattr(dialog.page.service, "study_sound_path", lambda: str(stored))
 
     dialog.page.sound_path.setText(str(chosen))
-    assert dialog.page._sound_to_test() == str(chosen)
+    assert Path(dialog.page._sound_to_test()) == chosen
 
     # Nothing picked in the dialog: the stored sound is the one that would run.
     dialog.page.sound_path.setText("")
-    assert dialog.page._sound_to_test() == str(stored)
+    assert Path(dialog.page._sound_to_test()) == stored
 
     # A path that is not a file any more is not played.
     dialog.page.sound_path.setText(str(tmp_path / "gone.wav"))
-    assert dialog.page._sound_to_test() == str(stored)
+    assert Path(dialog.page._sound_to_test()) == stored
