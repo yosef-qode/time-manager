@@ -188,6 +188,9 @@ class Snapshot:
     #: True when sittings run as a queue. The sessions screen needs it to know
     #: that a sitting whose clock time has passed is still ahead, not finished.
     study_sequential: bool = False
+    #: Yesterday's unstarted sittings are still his to do (the catch-up
+    #: setting). Off by default.
+    study_catch_up: bool = False
     #: Per-sitting place in today's queue, keyed by the sitting's id: when it
     #: really starts and ends, and whether its time is spent. Empty when the
     #: queue is off, which is why the screen falls back to clock times.
@@ -1076,6 +1079,14 @@ class AgentService:
         if self._passed_checked_on == today:
             return []
         self._passed_checked_on = today
+        # While catch-up is on, yesterday is still his to do: a sitting that
+        # can still be caught up is not "passed", so it is not announced. It
+        # becomes passed, and announced, on the first sweep after it is out of
+        # reach - which is the day after tomorrow.
+        catch_up = self.study_catch_up_yesterday()
+        reachable = (
+            self.clock.local_now().astimezone().date() - timedelta(days=1)
+        ).isoformat() if catch_up else ""
         try:
             announced = set(self.db.get_setting(PASSED_ANNOUNCED, []) or [])
             pauses = self.db.list_study_states()
@@ -1083,6 +1094,9 @@ class AgentService:
             fresh: list[tuple[str, StudySession]] = []
             for session in self.db.list_study_sessions():
                 if session.date >= today or not session.enabled:
+                    continue
+                if reachable and session.date >= reachable:
+                    # Still reachable through catch-up: not passed yet.
                     continue
                 key = session_key(session)
                 if key in announced:
@@ -1118,6 +1132,22 @@ class AgentService:
             notifier.notify(tr("study.passed_title"), body, urgent=False)
         except Exception:  # noqa: BLE001 - a failed toast must not stop the app
             log.warning("Could not deliver the passed-sittings notice.", exc_info=True)
+
+    def study_catch_up_yesterday(self) -> bool:
+        """Whether yesterday's unstarted sittings are still his to do today.
+
+        Off by default: a day that ends puts its sittings behind him, as it
+        always has. On, yesterday is still reachable - one day, never further -
+        and a sitting he never pressed can be started with the same press and
+        its full length.
+        """
+        if self.db is None:
+            return False
+        return bool(self.db.get_setting("study_catch_up_yesterday", False))
+
+    def set_study_catch_up_yesterday(self, enabled: bool) -> None:
+        if self.db is not None:
+            self.db.set_setting("study_catch_up_yesterday", bool(enabled))
 
     def study_sessions_in_sequence(self) -> bool:
         """Whether sittings run as a queue instead of against clock windows."""
@@ -1718,7 +1748,9 @@ class AgentService:
                 config = PomodoroConfig.from_settings(self.db.get_setting)
                 pauses = self.db.list_study_states()
                 sequential = self.study_sessions_in_sequence()
-                active = active_session(enabled, now_local, pauses, sequential=sequential)
+                catch_up = self.study_catch_up_yesterday()
+                active = active_session(enabled, now_local, pauses,
+                                        sequential=sequential, catch_up=catch_up)
                 interval = None
                 if active is not None and not active.waiting and not active.ready:
                     # A waiting sitting is between intervals: there is nothing
@@ -1732,6 +1764,7 @@ class AgentService:
                     next_session(enabled, now_local, pauses, sequential=sequential)
                 )
                 snap.study_sequential = sequential
+                snap.study_catch_up = catch_up
                 if sequential:
                     snap.study_sequence = {
                         str(slot.session.id): {

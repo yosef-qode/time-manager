@@ -237,6 +237,7 @@ def active_session(
     now: datetime,
     states: dict[str, StudyPauseState] | None = None,
     sequential: bool = False,
+    catch_up: bool = False,
 ) -> ActiveSession | None:
     """The session running (or paused, or waiting) at `now`, or None.
 
@@ -266,35 +267,45 @@ def active_session(
         return sequence_session(sessions, now, states)
     today = local_day_str(now)
     states = states or {}
-    running: list[ActiveSession] = []
-    frozen: list[ActiveSession] = []
-    ready: list[ActiveSession] = []
-    for session in sessions:
-        if not session.enabled or session.date != today:
-            continue
-        scheduled = _start_moment(session)
-        if scheduled > now:
-            continue
-        state = states.get(session_key(session), StudyPauseState())
-        if state.skipped_at:
-            # He chose to pass it: it will not run, and it is not offered.
-            continue
-        pressed = _moment(state.started_at)
-        if pressed is None:
-            # Not begun: it waits for his press, and it keeps waiting after its
-            # own clock time has gone by. A sitting he never started is missed
-            # when the date moves on, not when its hour does.
-            ready.append(_active_item(session, scheduled, state, now, ready=True))
-            continue
-        item = _active_item(session, pressed, state, now)
-        if item.remaining_seconds <= 0:
-            continue
-        (frozen if (item.paused or item.waiting) else running).append(item)
-    group = running or frozen or ready
-    if not group:
-        return None
-    group.sort(key=lambda item: (item.started, item.session.id or 0))
-    return group[0]
+
+    def current_for(day: str) -> ActiveSession | None:
+        """The sitting of one day that is running, waiting or ready now."""
+        running: list[ActiveSession] = []
+        frozen: list[ActiveSession] = []
+        ready: list[ActiveSession] = []
+        for session in sessions:
+            if not session.enabled or session.date != day:
+                continue
+            scheduled = _start_moment(session)
+            if scheduled > now:
+                continue
+            state = states.get(session_key(session), StudyPauseState())
+            if state.skipped_at:
+                # He chose to pass it: it will not run, and it is not offered.
+                continue
+            pressed = _moment(state.started_at)
+            if pressed is None:
+                # Not begun: it waits for his press, and it keeps waiting after
+                # its own clock time has gone by. A sitting he never started is
+                # missed when the date moves on, not when its hour does.
+                ready.append(_active_item(session, scheduled, state, now, ready=True))
+                continue
+            item = _active_item(session, pressed, state, now)
+            if item.remaining_seconds <= 0:
+                continue
+            (frozen if (item.paused or item.waiting) else running).append(item)
+        group = running or frozen or ready
+        if not group:
+            return None
+        group.sort(key=lambda item: (item.started, item.session.id or 0))
+        return group[0]
+
+    current = current_for(today)
+    if current is not None or not catch_up:
+        return current
+    # Nothing of today is his to do right now, so yesterday's unstarted
+    # sittings are still reachable - one day back, never further.
+    return current_for(local_day_str(now - timedelta(days=1)))
 
 
 @dataclass(frozen=True)

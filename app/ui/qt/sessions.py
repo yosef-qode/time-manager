@@ -383,7 +383,7 @@ class SessionsPage(QWidget):
 
         self.panels: dict[str, Panel] = {}
         self.rows: dict[str, list[SessionRowWidget]] = {}
-        for key in ("today", "missed", "upcoming", "past"):
+        for key in ("catch_up", "today", "missed", "upcoming", "past"):
             panel = Panel(tr(f"study.group_{key}"))
             self.panels[key] = panel
             self.rows[key] = []
@@ -463,6 +463,7 @@ class SessionsPage(QWidget):
     def refresh(self, snapshot, now=None) -> None:
         view = viewmodel.sessions_view(snapshot, now)
         self.count_label.setText(view.count_label)
+        self._rows_for("catch_up", view.catch_up)
         self._rows_for("today", view.today)
         self._rows_for("missed", view.missed)
         self._rows_for("upcoming", view.upcoming)

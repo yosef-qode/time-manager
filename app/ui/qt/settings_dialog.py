@@ -416,6 +416,16 @@ class SettingsPage(QWidget):
         self.sequence_hint = _hint("")
         cycle_form.addRow("", self.sequence_hint)
 
+        # Catch-up: yesterday's unstarted sittings stay reachable today. Off by
+        # default, like the queue, so a profile that never touches it keeps the
+        # behaviour it has.
+        self.catch_up = QCheckBox()
+        self.catch_up.setChecked(service.study_catch_up_yesterday())
+        self.catch_up.toggled.connect(self._save_catch_up)
+        cycle_form.addRow("", self.catch_up)
+        self.catch_up_hint = _hint("")
+        cycle_form.addRow("", self.catch_up_hint)
+
         config = service.study_pomodoro()
         self.pomodoro_enabled = QCheckBox()
         self.pomodoro_enabled.setChecked(config.enabled)
@@ -640,6 +650,8 @@ class SettingsPage(QWidget):
         self._pause_label.setText(tr("set.study_pause_after"))
         self.pause_hint.setText(tr("set.study_pause_off"))
         self.sequence_sessions.setText(tr("set.study_sequence"))
+        self.catch_up.setText(tr("study.catch_up_setting"))
+        self.catch_up_hint.setText(tr("study.catch_up_setting_hint"))
         self.sequence_hint.setText(tr("set.study_sequence_hint"))
         self.pomodoro_enabled.setText(tr("set.study_pomodoro"))
         self._work_label.setText(tr("set.study_pomodoro_work"))
@@ -880,6 +892,11 @@ class SettingsPage(QWidget):
     def _save_pause_after(self, minutes: int) -> None:
         """How long nobody at the machine pauses a session. 0 keeps it running."""
         self.service.set_study_away_pause_seconds(int(minutes) * 60)
+        _say(self.message, "")
+
+    def _save_catch_up(self, enabled: bool) -> None:
+        """Whether yesterday's unstarted sittings are still his to do."""
+        self.service.set_study_catch_up_yesterday(bool(enabled))
         _say(self.message, "")
 
     def _save_sequence(self, enabled: bool) -> None:

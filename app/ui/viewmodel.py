@@ -796,6 +796,9 @@ class SessionsView:
     today: tuple[SessionRow, ...] = ()
     #: Today's sittings whose time has passed without ever starting.
     missed: tuple[SessionRow, ...] = ()
+    #: Yesterday's sittings he never started, when catch-up is on: still his to
+    #: do today, so they are offered rather than filed under history.
+    catch_up: tuple[SessionRow, ...] = ()
     upcoming: tuple[SessionRow, ...] = ()
     past: tuple[SessionRow, ...] = ()
     banner: str = ""
@@ -825,6 +828,7 @@ def sessions_view(snapshot, now: datetime | None = None) -> SessionsView:
     """
     now = now or datetime.now().astimezone()
     today_key = now.date().isoformat()
+    yesterday_key = (now.date() - timedelta(days=1)).isoformat()
     raw = getattr(snapshot, "study_sessions", None) or []
     totals_by_key = getattr(snapshot, "study_activity", None) or {}
     active = getattr(snapshot, "study_active", None)
@@ -842,6 +846,7 @@ def sessions_view(snapshot, now: datetime | None = None) -> SessionsView:
 
     today: list[SessionRow] = []
     missed: list[SessionRow] = []
+    catch_up: list[SessionRow] = []
     upcoming: list[SessionRow] = []
     past: list[SessionRow] = []
     for item in raw:
@@ -883,7 +888,14 @@ def sessions_view(snapshot, now: datetime | None = None) -> SessionsView:
                 row = replace(row, can_skip=True)
         if not slot and session_key(item) in skipped_keys:
             row = replace(row, skipped=True)
+        catch_up_on = bool(getattr(snapshot, "study_catch_up", False))
         if day < today_key:
+            if catch_up_on and day == yesterday_key and not row.focus_label and not row.skipped:
+                # Catch-up is on and this is yesterday: it is still his to do,
+                # so it is offered with the same press and its full length
+                # instead of being filed under history.
+                catch_up.append(replace(row, waiting_turn=True, can_skip=True))
+                continue
             # An older sitting that never ran keeps its place in history but
             # says so: "not started", never a finished sitting that did nothing.
             past.append(replace(row, not_started=True) if not row.focus_label else row)
@@ -931,9 +943,11 @@ def sessions_view(snapshot, now: datetime | None = None) -> SessionsView:
     past = [_with_day(row) for row in past]
 
     past.reverse()  # most recent first: history reads backwards
+    catch_up = [_with_day(row) for row in catch_up]
     view = SessionsView(
         today=tuple(today),
         missed=tuple(missed),
+        catch_up=tuple(catch_up),
         upcoming=tuple(upcoming),
         past=tuple(past),
         count_label=tr("study.count", count=len(raw)),
