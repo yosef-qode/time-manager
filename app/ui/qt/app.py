@@ -83,10 +83,16 @@ def _add_to_start_menu(service) -> None:
     in the window.
     """
     try:
-        from app.windows import shortcuts
+        from app.windows import shortcuts, startup
 
         shortcuts.sync_with_setting(
             bool(getattr(service.settings, "start_menu_shortcut", True)))
+        # The Run entry holds an absolute path to a versioned folder, so an
+        # update left it pointing at a build that is no longer there. Refresh
+        # it on every launch while autostart is on; when it is off, the Run key
+        # is left exactly as it is (he may have put his own entry there).
+        if bool(getattr(service.settings, "launch_at_startup", False)):
+            startup.sync_with_setting(True)
     except Exception:  # noqa: BLE001 - a shortcut must never cost a launch
         log.debug("Could not sync the Start menu shortcut.", exc_info=True)
 

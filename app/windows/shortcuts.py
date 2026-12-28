@@ -179,15 +179,23 @@ def ensure(
                 log.info("Start menu shortcut removed: %s", path)
                 return True
             return False
-        if path.exists():
-            return False
+        # Written on every launch, not only when it is missing. An update
+        # stages the new build in its own versioned folder, so the .lnk from
+        # last time points at an exe that has since been deleted - and the
+        # old rule ("it exists, leave it") kept that dead pointer forever.
+        # Rewriting costs a few milliseconds once per start and cannot go
+        # stale.
         path.parent.mkdir(parents=True, exist_ok=True)
         exe, args = launch_target()
         make = creator or _create_lnk
-        made = bool(make(path, target or exe, arguments if arguments is not None else args,
-                         APP_NAME))
+        fresh = path.with_name(path.name + ".new")
+        made = bool(make(fresh, target or exe,
+                         arguments if arguments is not None else args, APP_NAME))
         if made:
-            log.info("Start menu shortcut created: %s", path)
+            # Replaced in one step: a failed write never leaves him with no
+            # shortcut at all.
+            os.replace(fresh, path)
+            log.info("Start menu shortcut written: %s -> %s", path, target or exe)
         else:
             log.warning("The Start menu shortcut was not created: %s", path)
         return made

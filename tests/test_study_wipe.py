@@ -20,6 +20,13 @@ def service(tmp_path):
     svc.stop(backup=False)
 
 
+def _days(offset: int) -> str:
+    """A date relative to the real today: these tests are about counting."""
+    from datetime import date, timedelta
+
+    return (date.today() + timedelta(days=offset)).isoformat()
+
+
 def _seed(service):
     """A plan with one sitting behind, one ahead, a book, a rule and usage."""
     from app.core.rules.models import Rule
@@ -29,14 +36,14 @@ def _seed(service):
     schedule = StudySchedule(subject="Math", name="Algebra", start_time="16:00",
                              duration_seconds=5040, recurrence="WEEKLY",
                              weekdays=(1, 2, 3, 4, 5, 6, 7),
-                             start_date="2026-12-20", end_date="2026-12-30")
+                             start_date=_days(-8), end_date=_days(2))
     service.save_study_schedule(schedule)
     plan = next(s for s in service.study_schedules() if s.name == "Algebra")
     service.db.add_study_session(StudySession(
-        date="2026-12-21", start_time="16:00", duration_seconds=5040, subject="Math",
+        date=_days(-7), start_time="16:00", duration_seconds=5040, subject="Math",
         name="Algebra", pdf_path="algebra.pdf", schedule_id=plan.id))
     service.db.add_study_session(StudySession(
-        date="2026-12-27", start_time="16:00", duration_seconds=5040, subject="Math",
+        date=_days(1), start_time="16:00", duration_seconds=5040, subject="Math",
         name="Algebra", pdf_path="algebra.pdf", schedule_id=plan.id))
     service.db.set_study_page("algebra.pdf", "Math", 42)
     service.db.set_study_file("Math", "algebra.pdf")
@@ -49,7 +56,7 @@ def _seed(service):
 
 def test_the_counts_are_the_rows_that_will_go(service):
     _seed(service)
-    counts = service.study_plan_counts("2026-12-22")
+    counts = service.study_plan_counts(_days(-3))
     assert counts["plans"] == 1
     assert counts["ahead"] == 1
     assert counts["behind"] == 1
@@ -90,13 +97,13 @@ def test_a_failed_backup_deletes_nothing(service, monkeypatch):
     monkeypatch.setattr(type(service), "backup", boom)
     with pytest.raises(OSError):
         service.wipe_study_data()
-    assert service.db.study_plan_counts("2026-12-22")["plans"] == 1
+    assert service.db.study_plan_counts(_days(-3))["plans"] == 1
 
 
 def test_the_wipe_clears_study_and_leaves_everything_else(service):
     _seed(service)
     service.wipe_study_data()
-    counts = service.study_plan_counts("2026-12-22")
+    counts = service.study_plan_counts(_days(-3))
     assert counts == {"plans": 0, "ahead": 0, "behind": 0, "recorded": 0}
     # Not study: rules, the library book and the page he left it on.
     assert [r.target for r in service.db.list_rules()] == ["Instagram.exe"]
@@ -135,7 +142,7 @@ def test_the_button_states_the_numbers_and_needs_a_confirm(qapp, service, monkey
         assert "1 sittings behind you" in seen["text"]
         assert "backups" in seen["text"]
         # Nothing was deleted: he did not press the destructive button.
-        assert service.db.study_plan_counts("2026-12-22")["plans"] == 1
+        assert service.db.study_plan_counts(_days(-3))["plans"] == 1
     finally:
         page.close()
 

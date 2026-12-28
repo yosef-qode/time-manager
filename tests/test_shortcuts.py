@@ -31,12 +31,19 @@ def test_first_run_creates_one_per_user_shortcut(tmp_path):
     assert description
 
 
-def test_a_second_run_does_not_make_a_second_one(tmp_path):
+def test_a_second_run_rewrites_the_same_one_shortcut(tmp_path):
+    """One shortcut, rewritten in place.
+
+    It used to be "it exists, leave it", which is how an update left him with a
+    shortcut pointing at the build that had just been replaced. Rewriting is
+    what keeps the pointer true, so a second run does something on purpose.
+    """
     appdata = tmp_path / "Roaming"
     assert shortcuts.ensure(True, appdata=appdata, creator=_creator, platform_ok=True) is True
-    assert shortcuts.ensure(True, appdata=appdata, creator=_creator, platform_ok=True) is False
+    assert shortcuts.ensure(True, appdata=appdata, creator=_creator, platform_ok=True) is True
     links = list((appdata).rglob("*.lnk"))
     assert len(links) == 1
+    assert not list((appdata).rglob("*.new"))  # the replacement is not left behind
 
 
 def test_turning_it_off_removes_it_and_it_stays_gone(tmp_path):

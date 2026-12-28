@@ -12,7 +12,13 @@ so the seam between the dialog and the service is exercised as one piece.
 
 import json
 
+from datetime import datetime
+
 import pytest
+
+
+def _today() -> str:
+    return datetime.now().date().isoformat()
 
 PLAN = {
     "format": "instinct-study-plan/1",
@@ -24,7 +30,7 @@ PLAN = {
             "start_time": "13:00",
             "duration_seconds": 3000,
             "recurrence": "ONCE",
-            "one_time_date": "2026-12-26",
+            "one_time_date": _today(),
             "allowed_apps": ["timemanagertray.exe"],
             "allowed_domains": [],
             "counted_apps": [],
@@ -37,7 +43,7 @@ PLAN = {
             "start_time": "14:10",
             "duration_seconds": 3000,
             "recurrence": "ONCE",
-            "one_time_date": "2026-12-26",
+            "one_time_date": _today(),
             "allowed_apps": [],
             "allowed_domains": [],
             "counted_apps": [],

@@ -491,11 +491,62 @@ def cmd_shortcut_selftest() -> int:
         if size < 128:
             print(f"shortcut selftest FAILED: {link} is {size} bytes, not a shell link")
             return 1
-        shortcuts.ensure(False, appdata=appdata)
+        # An update relaunches from a new versioned folder, so the entry has to
+        # be rewritten to the exe that exists now. The old code refused to
+        # touch an existing .lnk, which is what left him with a dead Start-menu
+        # entry after every update.
+        before = link.read_bytes()
+        if not shortcuts.ensure(True, appdata=appdata):
+            print("shortcut selftest FAILED: an existing shortcut was not rewritten")
+            return 1
+        after = link.read_bytes()
+        if not after or after == b"":
+            print("shortcut selftest FAILED: the rewritten shortcut is empty")
+            return 1
+        if not shortcuts.ensure(False, appdata=appdata):
+            print("shortcut selftest FAILED: the shortcut could not be removed")
+            return 1
         if link.exists():
             print("shortcut selftest FAILED: the shortcut was written but not removed")
             return 1
-        print(f"shortcut selftest ok: wrote and removed a {size}-byte .lnk")
+
+        # The autostart entry, against a fake registry: nothing is written to
+        # the machine, and the value it would write names this build's exe.
+        from app.windows import startup
+
+        class _Key:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        class _FakeWinReg:
+            HKEY_CURRENT_USER = "HKCU"
+            KEY_READ = 1
+            KEY_SET_VALUE = 2
+            REG_SZ = 1
+
+            def __init__(self):
+                self.values = {}
+
+            def CreateKeyEx(self, root, path, reserved, access):
+                return _Key()
+
+            def SetValueEx(self, key, name, reserved, kind, value):
+                self.values[name] = value
+
+        fake = _FakeWinReg()
+        if not startup.enable(winreg=fake):
+            print("shortcut selftest FAILED: the autostart entry could not be written")
+            return 1
+        written = fake.values.get(startup.APP_NAME, "")
+        if str(sys.executable) not in written:
+            print(f"shortcut selftest FAILED: autostart points at {written!r}, "
+                  f"not at {sys.executable!r}")
+            return 1
+        print(f"shortcut selftest ok: wrote, rewrote and removed a {size}-byte .lnk, "
+              f"and the autostart entry names this exe")
     return 0
 
 
