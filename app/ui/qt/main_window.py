@@ -411,6 +411,9 @@ class MainWindow(QMainWindow):
         # The study reader: opened by the monitor's session state, never by a
         # click, and it publishes focus signals the machine reads.
         self._study_window = None
+        #: The big Start / Continue window, created the first time a sitting
+        #: waits for his press.
+        self._waiting_prompt = None
         self._study_probe = StudyActivityProbe()
         self._study_player = None
         self._block_surface = None
@@ -664,6 +667,7 @@ class MainWindow(QMainWindow):
         except Exception:  # noqa: BLE001 - a notice must not stop the tick
             pass
         active = getattr(snapshot, "study_active", None)
+        self._sync_waiting_prompt(active)
         if not isinstance(active, dict):
             if self._study_window is not None:
                 self._study_window.close()
@@ -693,6 +697,33 @@ class MainWindow(QMainWindow):
             self._stop_study_sound()
         else:
             self._start_study_sound()
+
+    def _sync_waiting_prompt(self, active) -> None:
+        """The big Start / Continue window, shown only while a sitting waits.
+
+        One window, showing the sitting that is waiting now: a press, a skip or
+        a day that ended all make it disappear, because it asks the snapshot
+        whether anything is still waiting on every tick instead of being opened
+        and forgotten.
+        """
+        from app.ui.qt.waiting_prompt import WaitingPrompt
+
+        waiting = isinstance(active, dict) and (
+            bool(active.get("ready")) or bool(active.get("waiting")))
+        if not waiting:
+            if self._waiting_prompt is not None:
+                self._waiting_prompt.clear()
+            return
+        if self._waiting_prompt is None:
+            self._waiting_prompt = WaitingPrompt(self)
+            self._waiting_prompt.pressed.connect(self._press_from_prompt)
+        self._waiting_prompt.show_for(active)
+
+    def _press_from_prompt(self) -> None:
+        """He pressed the big button: the same press the ring makes."""
+        self._continue_study_break()
+        if self._waiting_prompt is not None:
+            self._waiting_prompt.clear()
 
     # ------------------------------------------------- study block surface
     def _sync_study_block(self) -> None:
