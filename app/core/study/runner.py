@@ -373,6 +373,9 @@ def day_chain(sessions: list[StudySession], now: datetime,
     states = states or {}
     slots: list[SequenceSlot] = []
     cursor: datetime | None = None
+    #: True once a sitting the queue has reached is holding for his press: the
+    #: ones behind it wait their turn rather than all claiming to be current.
+    holding = False
     for session in _day_sessions(sessions, now, states):
         state = states.get(session_key(session), StudyPauseState())
         scheduled = _start_moment(session)
@@ -402,8 +405,17 @@ def day_chain(sessions: list[StudySession], now: datetime,
             starts = earliest
         given_back = _frozen(state, now).given_back if begun else 0
         ends = starts + timedelta(seconds=session.duration_seconds + given_back)
-        done = ends <= now
-        ready = reached and not begun and not done
+        # A sitting the queue never began is not spent when its own window runs
+        # out: he was never offered it, so it keeps holding for his press, the
+        # way a late sitting holds in the normal mode. Only a sitting that has
+        # actually begun (or one he skipped) is done; the rest of the day moves
+        # on when the date does.
+        done = (ends <= now) if begun else False
+        # One at a time: the first of them is the current sitting, and the ones
+        # behind it wait their turn instead of all being "ready".
+        ready = reached and not begun and not done and not holding
+        if ready:
+            holding = True
         slots.append(SequenceSlot(session=session, starts=starts, ends=ends,
                                   begun=begun, reached=reached, done=done,
                                   ready=ready))

@@ -271,3 +271,42 @@ def test_the_header_says_the_wait_and_not_a_next_sitting(db):
     view = view_of(db, clock.local_now().astimezone())
     assert tr("study.ready_hint") in view.banner
     assert view.next_label == ""
+
+
+# ------------------------------------------------------- several at once (1.8.22)
+def test_three_past_due_sittings_are_all_offered_in_order(db):
+    """He photographed four spent sittings, two of them filed as passed.
+
+    The normal mode already offered them all; the queue did not, because it
+    called a sitting spent when its window ran out even though he had never
+    begun it. Both modes now hold them, earliest first, until he presses or
+    skips.
+    """
+    from app.core.study.runner import day_chain
+    from app.service import Snapshot
+
+    for start, minutes in (("13:00", 30), ("13:50", 20), ("14:30", 10)):
+        db.add_study_session(session(start_time=start, duration_seconds=minutes * 60))
+    clock = FakeClock(datetime(2026, 12, 26, 16, 38))
+
+    for sequential in (False, True):
+        db.set_setting("study_sessions_in_sequence", sequential)
+        states = db.list_study_states()
+        first = active_session(db.list_study_sessions(), clock.local_now().astimezone(),
+                               states, sequential=sequential)
+        assert first is not None, sequential
+        assert first.session.start_time == "13:00", sequential
+        assert first.ready is True, sequential
+        # The ones behind it are still today's, not passed.
+        snapshot = Snapshot(study_sessions=[item.to_dict() for item in db.list_study_sessions()],
+                            study_count=3,
+                            study_sequential=sequential)
+        view = sessions_view(snapshot, clock.local_now().astimezone())
+        assert view.missed == (), (sequential, [r.time_label for r in view.missed])
+        assert [row.time_label for row in view.today][:3] == ["13:00", "13:50", "14:30"]
+        # In the queue only the first one holds; the rest wait their turn.
+        if sequential:
+            slots = day_chain(db.list_study_sessions(), clock.local_now().astimezone(), states)
+            assert [slot.done for slot in slots] == [False, False, False]
+            assert [slot.ready for slot in slots] == [True, False, False]
+            continue

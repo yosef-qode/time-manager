@@ -1,3 +1,3 @@
 """Time Manager desktop agent."""
 
-__version__ = "1.8.21"  # yesterday is still his, if he says so
+__version__ = "1.8.22"  # a sitting the queue never began is not spent

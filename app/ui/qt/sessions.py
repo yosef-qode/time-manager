@@ -124,7 +124,10 @@ class SessionRowWidget(QFrame):
         self._scheduled_label = row.scheduled_label
         self._waiting_turn = bool(row.waiting_turn)
         self._waiting_behind = bool(row.waiting_behind)
-        self.queue_chip.setVisible(bool(row.shifted) or self._waiting_turn)
+        # A sitting that is ready is not also "waiting its turn": one chip says
+        # what the row is, and two contradicting chips say nothing.
+        self.queue_chip.setVisible(bool(row.shifted)
+                                   or (self._waiting_turn and not self._ready))
         self.queue_chip.setText(
             tr("study.skipped") if self._skipped
             else tr("study.waiting_turn") if self._waiting_turn

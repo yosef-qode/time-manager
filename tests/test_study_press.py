@@ -278,7 +278,13 @@ def test_the_break_end_wait_is_unchanged_and_press_continues_it(db):
 
 
 # --------------------------------------------------------------- the queue
-def test_the_queue_waits_for_the_press_and_moves_on_when_the_window_is_spent(db):
+def test_the_queue_holds_a_sitting_it_never_began(db):
+    """A spent window is not a spent sitting: he was never offered it.
+
+    This used to move the queue on at 17:00, which is the rule he reported as
+    wrong on 28 Dec: a today sitting that never started waits for his press,
+    and the queue waits behind it until he presses or skips.
+    """
     db.set_setting("study_sessions_in_sequence", True)
     db.add_study_session(session())                                   # 16:00-17:00
     db.add_study_session(session(start_time="16:30", duration_seconds=1800,
@@ -291,14 +297,19 @@ def test_the_queue_waits_for_the_press_and_moves_on_when_the_window_is_spent(db)
     assert first.active.session.start_time == "16:00"
 
     # The second sitting's own time comes and goes: the queue stays on the
-    # first one, because its turn is not over until its own window is.
+    # first one, because its turn is not over until he starts or skips it.
     clock.advance(20 * 60)
     still = runner.tick(rogue_in_front())
     assert still.active.session.start_time == "16:00"
 
-    # 17:00: the first was never started, so it is spent, and the second's
-    # turn comes - and it waits for its own press too.
+    # 17:00, an hour past its window, and it is still his to start.
     clock.advance(40 * 60)
+    held = runner.tick(rogue_in_front())
+    assert held.active.session.start_time == "16:00"
+    assert held.phase is SessionPhase.READY
+
+    # He skips it, and only then does the second one's turn come.
+    assert runner.skip(session_key(held.active.session)) is True
     second = runner.tick(rogue_in_front())
     assert second.active.session.start_time == "16:30"
     assert second.phase is SessionPhase.READY
