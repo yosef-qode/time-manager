@@ -297,6 +297,14 @@ QLabel, QCheckBox, QRadioButton, QStatusBar, QScrollArea {{
     background: transparent;
 }}
 
+/* Windows paints a dotted rectangle around a focused button's contents. On a
+   small icon tile that reads as a stray box drawn round the glyph, which is
+   what he pointed at. The outline properties are Qt's own switch for that
+   rectangle: the button keeps its hover and checked styling, and loses the
+   dots. Fields keep their accent border, so the keyboard still shows where it
+   is. */
+QPushButton, QToolButton {{ outline: none; }}
+
 
 QLabel#Subtitle {{ color: {t.text_dim}; font-size: 12px; }}
 QLabel#SectionTitle {{

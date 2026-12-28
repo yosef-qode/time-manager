@@ -686,6 +686,12 @@ class MainWindow(QMainWindow):
             self._open_study_reader(active)
         if self._study_window is not None:
             self._study_window.set_remaining(int(active.get("remaining_seconds") or 0))
+            # The reader carries the light sign that the extension is talking to
+            # the agent: without it the browser is closed for the sitting, so it
+            # is the one fact worth showing on that window.
+            self._study_window.set_browser_connected(
+                bool(getattr(snapshot, "browsers_connected", 0))
+            )
         # The rain belongs to work time. A break is his to use the machine, and
         # a paused sitting is not running, so both go quiet.
         pomodoro = active.get("pomodoro")

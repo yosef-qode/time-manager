@@ -22,6 +22,8 @@ import pytest
 from app.i18n import set_language, tr
 from app.ui.qt.pdf_reader_geometry import (
     map_content_to_page,
+    ordered_points,
+    page_rect_to_content,
     wrap_index,
     zoom_after_step,
 )
@@ -81,6 +83,41 @@ def test_map_content_to_page_respects_margins() -> None:
     idx, sx, sy = map_content_to_page(sizes, 200, 10, 40, 0, 0, 1.0, 120.0, 50.0)
     assert idx == 0
     assert round(sx) == 50  # (120 - 70) / 1
+
+
+def test_page_rect_to_content_inverts_the_mapping() -> None:
+    # One 100x200 point page at 2x in a 500px viewport, no margins: the page
+    # renders 200px wide and is centred, so its left edge is at 150.
+    sizes = [(100.0, 200.0)]
+    box = page_rect_to_content(sizes, 500, 0, 0, 0, 0, 2.0, 0, (10.0, 20.0, 30.0, 40.0))
+    assert box is not None
+    x, y, w, h = box
+    assert round(x) == 170  # 150 + 10 * 2
+    assert round(y) == 40   # 20 * 2
+    assert round(w) == 60
+    assert round(h) == 80
+    # The point at the middle of that rectangle maps back to the same page.
+    index, sx, sy = map_content_to_page(sizes, 500, 0, 0, 0, 0, 2.0, x + w / 2, y + h / 2)
+    assert index == 0
+    assert round(sx) == 25  # 10 + 30 / 2
+    assert round(sy) == 40  # 20 + 40 / 2
+
+
+def test_page_rect_to_content_walks_to_the_right_page() -> None:
+    sizes = [(100.0, 100.0), (100.0, 200.0)]
+    box = page_rect_to_content(sizes, 100, 0, 0, 0, 10, 1.0, 1, (0.0, 0.0, 10.0, 10.0))
+    assert box is not None
+    assert round(box[1]) == 110  # one 100pt page plus the 10pt gap above it
+    # A page that does not exist, and a scale that cannot be drawn with.
+    assert page_rect_to_content(sizes, 100, 0, 0, 0, 10, 1.0, 2, (0, 0, 1, 1)) is None
+    assert page_rect_to_content(sizes, 100, 0, 0, 0, 10, 0.0, 0, (0, 0, 1, 1)) is None
+
+
+def test_ordered_points_reads_a_drag_from_either_end() -> None:
+    # Forwards, backwards within one line, and upwards through the document.
+    assert ordered_points((10.0, 20.0), (30.0, 40.0)) == ((10.0, 20.0), (30.0, 40.0))
+    assert ordered_points((90.0, 20.0), (10.0, 20.0)) == ((10.0, 20.0), (90.0, 20.0))
+    assert ordered_points((10.0, 300.0), (80.0, 40.0)) == ((80.0, 40.0), (10.0, 300.0))
 
 
 def test_zoom_after_step_clamps() -> None:

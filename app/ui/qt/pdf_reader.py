@@ -30,8 +30,8 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPointF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QImage, QMouseEvent, QPixmap
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPixmap, QWheelEvent
 from PySide6.QtPdf import QPdfDocument, QPdfSearchModel
 from PySide6.QtPdfWidgets import QPdfView
 from PySide6.QtWidgets import (
@@ -50,6 +50,8 @@ from app.core.study.progress import opening_page
 from app.i18n import tr
 from app.ui.qt.pdf_reader_geometry import (
     map_content_to_page,
+    ordered_points,
+    page_rect_to_content,
     wrap_index,
     zoom_after_step,
 )
@@ -68,6 +70,48 @@ _ZOOM_MIN = 0.2
 _ZOOM_MAX = 6.0
 #: The settings key that stores one zoom percentage per resolved file path.
 _ZOOM_SETTING = "reader_zoom_by_path"
+#: How long a drag waits before the highlight is redrawn, in milliseconds.
+#: Every redraw asks the PDF engine for the selected lines, so it is paced:
+#: a drag paints a few times a second instead of once per mouse move.
+_HIGHLIGHT_DELAY_MS = 60
+#: The most text lines one selection may highlight. A drag that covers more
+#: than this is a select-all in spirit, and the cost of asking the engine for
+#: each line would be paid for nothing.
+_MAX_HIGHLIGHT_LINES = 400
+
+
+class _PdfView(QPdfView):
+    """A PDF view that can paint the reader's own selection highlight.
+
+    Qt's PDF view has no text selection of its own, so the reader tracks the
+    drag and this widget paints it: a translucent rectangle per selected line,
+    which follows the scroll position and the zoom. Nothing else about the
+    view changes.
+    """
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._rects: list[QRectF] = []
+        self._color = QColor(90, 140, 255, 90)
+
+    def set_highlight(self, rects, color: QColor | None = None) -> None:
+        """Replace the highlight with these viewport rectangles (px)."""
+        self._rects = list(rects)
+        if color is not None:
+            self._color = color
+        self.viewport().update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().paintEvent(event)
+        if not self._rects:
+            return
+        painter = QPainter(self.viewport())
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(self._color)
+        for rect in self._rects:
+            painter.drawRect(rect)
+        painter.end()
 
 
 class StudyPdfWindow(QMainWindow):
@@ -96,6 +140,19 @@ class StudyPdfWindow(QMainWindow):
         # copy-to-clipboard path can translate mouse positions to page points.
         self._fit_scale: float | None = None
         self._fit_zoom: float | None = None
+        #: The viewport width the fit scale above was measured at.
+        self._fit_width: int = 0
+        #: Set once the ready document's own state has been applied, so the
+        #: status signal and the one-shot check cannot both do it.
+        self._doc_state_applied = False
+        #: Whether the browser extension is connected right now; the reader
+        #: only says so while it is true.
+        self._browser_connected = False
+        #: Paces the highlight redraw during a drag.
+        self._highlight_timer = QTimer(self)
+        self._highlight_timer.setSingleShot(True)
+        self._highlight_timer.setInterval(_HIGHLIGHT_DELAY_MS)
+        self._highlight_timer.timeout.connect(self._refresh_highlight)
 
         self.setWindowTitle(f"{session.subject} · {session.name}")
         # The reader is a top-level window of its own, so it takes the same rule
@@ -106,7 +163,7 @@ class StudyPdfWindow(QMainWindow):
         fit_and_centre(self)
 
         # ---- the PDF engine (built before the layout that hosts it) ---------
-        self.view = QPdfView()
+        self.view = _PdfView()
         # Continuous vertical scroll, like Edge's reading mode.
         self.view.setPageMode(QPdfView.PageMode.MultiPage)
         # Fit the page width to the window by default.
@@ -133,6 +190,15 @@ class StudyPdfWindow(QMainWindow):
         self.view.currentSearchResultIndexChanged.connect(self._on_result_index_changed)
         self.search_model.countChanged.connect(self._update_match_count)
         self.document.statusChanged.connect(self._on_doc_status)
+        # A small file is already ready before this signal is connected, and
+        # then no status change ever arrives: no thumbnails, no page total and
+        # no saved zoom, which is what left the side panel an empty grey strip.
+        # Ask once, on the first turn of the event loop.
+        QTimer.singleShot(0, self._apply_ready_state)
+        # The highlight is drawn in viewport coordinates, so it has to be
+        # recomputed whenever the page under it moves.
+        for bar in (self.view.verticalScrollBar(), self.view.horizontalScrollBar()):
+            bar.valueChanged.connect(self._refresh_highlight)
 
         for watched in (self.view, self.view.viewport()):
             watched.installEventFilter(self)
@@ -142,9 +208,18 @@ class StudyPdfWindow(QMainWindow):
         root.setContentsMargins(10, 8, 10, 8)
         root.setSpacing(6)
 
+        status_row = QHBoxLayout()
+        status_row.setContentsMargins(0, 0, 0, 0)
+        status_row.setSpacing(8)
         self.status_label = QLabel("")
         self.status_label.setObjectName("CardSub")
-        root.addWidget(self.status_label)
+        status_row.addWidget(self.status_label, 1)
+        # The light sign that the browser extension is talking to the agent.
+        # Empty until it is: a sign that is always on says nothing.
+        self._browser_label = QLabel("")
+        self._browser_label.setObjectName("CardSub")
+        status_row.addWidget(self._browser_label, 0)
+        root.addLayout(status_row)
 
         self._toolbar = self._build_toolbar()
         root.addWidget(self._toolbar)
@@ -241,6 +316,9 @@ class StudyPdfWindow(QMainWindow):
         area.setObjectName("Panel")
         area.setWidgetResizable(True)
         area.setFixedWidth(THUMB_W + 28)
+        # Hidden until the first page is rendered: an empty panel is a wide
+        # grey strip beside the document, which reads as a layout fault.
+        area.setVisible(False)
         self._thumb_container = QWidget()
         self._thumb_layout = QVBoxLayout(self._thumb_container)
         self._thumb_layout.setContentsMargins(6, 6, 6, 6)
@@ -301,6 +379,22 @@ class StudyPdfWindow(QMainWindow):
     def current_page(self) -> int:
         return int(self.view.pageNavigator().currentPage()) + 1
 
+    # -------------------------------------------------------------- wheel
+    def _wheel_zooms(self, event: QWheelEvent) -> bool:
+        """Ctrl + wheel zooms the page, and swallows the event when it does.
+
+        Without this the wheel scrolls, which walks the page number forward
+        instead: he asked for the document to grow under the pointer, and the
+        page read-out moving is what he saw instead.
+        """
+        if not event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            return False
+        delta = event.angleDelta().y() or event.pixelDelta().y()
+        if delta:
+            self._zoom_by(_ZOOM_STEP_IN if delta > 0 else _ZOOM_STEP_OUT)
+        event.accept()
+        return True
+
     # ----------------------------------------------------------------- zoom
     def _zoom_by(self, factor: float) -> None:
         self.view.setZoomMode(QPdfView.ZoomMode.Custom)
@@ -339,10 +433,19 @@ class StudyPdfWindow(QMainWindow):
         return usable / page_w
 
     def _current_scale(self) -> float:
-        """Pixels per PDF point at the current zoom (fit reference scaled)."""
-        if self._fit_scale is not None and self._fit_zoom:
+        """Pixels per PDF point at the current zoom (fit reference scaled).
+
+        The fit reference is measured from the viewport, so it is only right
+        for the width it was measured at; a window that has been sized since
+        then gets a fresh one rather than a stale scale.
+        """
+        if self._fit_scale is None or self._fit_width != self.view.viewport().width():
+            self._fit_scale = self._measure_fit_scale()
+            self._fit_zoom = self.view.zoomFactor()
+            self._fit_width = self.view.viewport().width()
+        if self._fit_zoom:
             return self._fit_scale * (self.view.zoomFactor() / self._fit_zoom)
-        return 1.0
+        return self._fit_scale or 1.0
 
     # ----------------------------------------------------------- zoom store
     def _zoom_store(self) -> dict | None:
@@ -441,6 +544,9 @@ class StudyPdfWindow(QMainWindow):
     def _on_doc_status(self, status) -> None:
         if status != QPdfDocument.Status.Ready:
             return
+        if self._doc_state_applied:
+            return
+        self._doc_state_applied = True
         self._on_zoom_factor_changed(self.view.zoomFactor())
         self._apply_saved_zoom()
         self._page_total.setText(
@@ -449,6 +555,11 @@ class StudyPdfWindow(QMainWindow):
         page = opening_page(self.session, self._db.get_study_page(self.path))
         self._jump(page)
         self._render_thumbnails()
+
+    def _apply_ready_state(self) -> None:
+        """Apply the ready document once, whichever signal arrives first."""
+        if self.document.status() == QPdfDocument.Status.Ready:
+            self._on_doc_status(self.document.status())
 
     def _render_thumbnails(self) -> None:
         # Spread rendering across the event loop so a big file never freezes
@@ -481,6 +592,7 @@ class StudyPdfWindow(QMainWindow):
         # Insert before the trailing stretch so order stays top-to-bottom.
         self._thumb_layout.insertWidget(self._thumb_layout.count() - 1, thumb)
         self._thumb_layout.insertWidget(self._thumb_layout.count() - 1, number)
+        self._thumbs.setVisible(True)
 
     # ------------------------------------------------------------- copy path
     def _map_to_page(self, content_x: float, content_y: float):
@@ -549,14 +661,174 @@ class StudyPdfWindow(QMainWindow):
         except Exception:  # noqa: BLE001 - never let a copy break the reader
             log.debug("Could not copy the selected text.", exc_info=True)
 
+    # ------------------------------------------------------------- highlight
+    def _page_line_rects(self, page: int, start: QPointF, end: QPointF):
+        """One tight rectangle per text line between two points on one page.
+
+        The engine answers a selection with a single bounding rectangle, which
+        over a paragraph is one box around the whole block. Asking it for a
+        thin horizontal band instead gives that line's own extent, so walking
+        the bands down the page returns a rectangle per line, and the highlight
+        follows the words rather than boxing them.
+        """
+        try:
+            whole = self.document.getSelection(page, start, end)
+            if not whole.isValid():
+                whole = self.document.getSelection(page, end, start)
+            if not whole.isValid():
+                return []
+            box = whole.boundingRectangle()
+        except Exception:  # noqa: BLE001 - a highlight must never break reading
+            log.debug("Could not measure the selection.", exc_info=True)
+            return []
+        if box.width() <= 0 or box.height() <= 0:
+            return []
+        rects = []
+        y = box.top()
+        guard = 0
+        last_bottom = float("-inf")
+        while y < box.bottom() and guard < _MAX_HIGHLIGHT_LINES:
+            guard += 1
+            try:
+                band = self.document.getSelection(
+                    page,
+                    QPointF(box.left(), y),
+                    QPointF(box.right(), min(box.bottom(), y + 1.5)),
+                )
+            except Exception:  # noqa: BLE001
+                break
+            if band.isValid():
+                line = band.boundingRectangle()
+                if line.width() > 0 and line.height() > 0:
+                    if line.bottom() > last_bottom + 0.1:
+                        rects.append(line)
+                        last_bottom = line.bottom()
+                    y = max(y + 1.0, line.bottom() + 1.0)
+                    continue
+            # Between two lines: the gap is short, so a wider step finds the
+            # next line without asking the engine about every empty band.
+            y += 5.0
+        if not rects:
+            rects = [box]
+        # The first line begins where the drag did and the last one ends there;
+        # every line between them is whole.
+        if len(rects) == 1:
+            one = QRectF(rects[0])
+            left, right = sorted((start.x(), end.x()))
+            one.setLeft(max(one.left(), left))
+            one.setRight(min(one.right(), right))
+            rects = [one]
+        else:
+            first, last = QRectF(rects[0]), QRectF(rects[-1])
+            first.setLeft(max(first.left(), start.x()))
+            last.setRight(min(last.right(), end.x()))
+            rects[0], rects[-1] = first, last
+        return [(page, rect) for rect in rects if rect.width() > 0]
+
+    def _selection_rects(self):
+        """The selection as (page, rectangle in PDF points) pairs."""
+        if self._sel_start is None or self._sel_end is None:
+            return []
+        if self._sel_start == self._sel_end or self.document.pageCount() == 0:
+            return []
+        (x0, y0), (x1, y1) = ordered_points(
+            (self._sel_start.x(), self._sel_start.y()),
+            (self._sel_end.x(), self._sel_end.y()),
+        )
+        start_page, start_pt = self._map_to_page(x0, y0)
+        end_page, end_pt = self._map_to_page(x1, y1)
+        if start_page is None or end_page is None:
+            return []
+        if start_page == end_page:
+            return self._page_line_rects(start_page, start_pt, end_pt)
+        out = []
+        size = self.document.pagePointSize(start_page)
+        out.extend(
+            self._page_line_rects(
+                start_page, start_pt, QPointF(size.width(), size.height())
+            )
+        )
+        for page in range(start_page + 1, end_page):
+            size = self.document.pagePointSize(page)
+            out.extend(
+                self._page_line_rects(page, QPointF(0.0, 0.0),
+                                      QPointF(size.width(), size.height()))
+            )
+        out.extend(self._page_line_rects(end_page, QPointF(0.0, 0.0), end_pt))
+        return out
+
+    def _refresh_highlight(self) -> None:
+        """Redraw the selection in the viewport, or clear it when there is none."""
+        rects = self._selection_rects()
+        if not rects:
+            self.view.set_highlight([])
+            return
+        scale = self._current_scale()
+        if scale <= 0:
+            self.view.set_highlight([])
+            return
+        sizes = [
+            (
+                self.document.pagePointSize(page).width(),
+                self.document.pagePointSize(page).height(),
+            )
+            for page in range(self.document.pageCount())
+        ]
+        margins = self.view.documentMargins()
+        width = self.view.viewport().width()
+        dx = self.view.horizontalScrollBar().value()
+        dy = self.view.verticalScrollBar().value()
+        out = []
+        for page, rect in rects:
+            box = page_rect_to_content(
+                sizes,
+                width,
+                margins.top(),
+                margins.left(),
+                margins.right(),
+                self.view.pageSpacing(),
+                scale,
+                page,
+                (rect.x(), rect.y(), rect.width(), rect.height()),
+            )
+            if box is None:
+                continue
+            x, y, w, h = box
+            out.append(QRectF(x - dx, y - dy, w, h))
+        self.view.set_highlight(out, self._highlight_color())
+
+    def _highlight_color(self) -> QColor:
+        """The theme's accent, faint enough to read the text through it."""
+        try:
+            from app.ui.qt import theme as theme_module
+
+            color = QColor(theme_module.active().accent)
+        except Exception:  # noqa: BLE001 - a missing theme must not break a drag
+            color = QColor(90, 140, 255)
+        color.setAlpha(80)
+        return color
+
+    def _schedule_highlight(self) -> None:
+        if not self._highlight_timer.isActive():
+            self._highlight_timer.start()
+
     # ----------------------------------------------------------------- focus
     def eventFilter(self, watched, event):  # noqa: N802 - Qt API
+        if event.type() == QEvent.Type.Wheel and isinstance(event, QWheelEvent):
+            if self._wheel_zooms(event):
+                return True
         if watched is self.view.viewport():
             if event.type() == QEvent.Type.MouseButtonPress and isinstance(event, QMouseEvent):
                 self._sel_start = self._to_content(event)
                 self._sel_end = self._sel_start
+                self.view.set_highlight([])
+            elif event.type() == QEvent.Type.MouseMove and isinstance(event, QMouseEvent):
+                if event.buttons() & Qt.MouseButton.LeftButton and self._sel_start is not None:
+                    self._sel_end = self._to_content(event)
+                    self._schedule_highlight()
             elif event.type() == QEvent.Type.MouseButtonRelease and isinstance(event, QMouseEvent):
                 self._sel_end = self._to_content(event)
+                self._refresh_highlight()
             elif event.type() in {
                 QEvent.Type.MouseButtonPress,
                 QEvent.Type.MouseButtonDblClick,
@@ -589,6 +861,17 @@ class StudyPdfWindow(QMainWindow):
         super().showEvent(event)
         QTimer.singleShot(0, self._publish)
 
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(event)
+        # Fit-to-width follows the window, so the pixel-per-point reference has
+        # to follow it too, and the highlight has to be drawn again where the
+        # text now is.
+        if self.view.zoomMode() != QPdfView.ZoomMode.Custom:
+            self._fit_scale = self._measure_fit_scale()
+            self._fit_zoom = self.view.zoomFactor()
+            self._fit_width = self.view.viewport().width()
+        self._refresh_highlight()
+
     def changeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().changeEvent(event)
         if event.type() == QEvent.Type.ActivationChange:
@@ -620,6 +903,16 @@ class StudyPdfWindow(QMainWindow):
                 window_active=self.isActiveWindow(),
                 interaction_mono=self._last_interaction,
             )
+
+    def set_browser_connected(self, connected: bool) -> None:
+        """Say quietly whether the browser extension is connected right now."""
+        connected = bool(connected)
+        if connected == self._browser_connected:
+            return
+        self._browser_connected = connected
+        self._browser_label.setText(
+            tr("study.reader.browser_on") if connected else ""
+        )
 
     def set_remaining(self, remaining_seconds: int) -> None:
         self.status_label.setText(

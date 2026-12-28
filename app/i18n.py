@@ -810,6 +810,7 @@ EN: dict[str, str] = {
     "study.reader.no_matches": "No matches",
     "study.reader.copy": "Copy",
     "study.reader.of": "of {total}",
+    "study.reader.browser_on": "● Browser connected",
     "study.waiting_prompt_title": "Study time",
     "study.waiting_prompt_start": "Start",
     "study.waiting_prompt_continue": "Continue",
@@ -1129,10 +1130,10 @@ AR: dict[str, str] = {
     "set.group_appearance": "المظهر",
     "set.theme": "المظهر",
     "set.theme_airy": "فاتح وخفيف",
-    "set.theme_navy": "داكن ويندوز",
-    "set.theme_fluent": "ويندوز فلوينت (فاتح)",
+    "set.theme_navy": "داكن (ويندوز)",
+    "set.theme_fluent": "فلوينت (فاتح)",
     "set.theme_hint": "ثلاثة مظاهر كاملة، تُطبَّق على كل النوافذ دفعة واحدة. ومظهر "
-                      "داكن ويندوز يتبع تدرّج ويندوز 11 الداكن ويحتفظ بالبنفسجي "
+                      "المظهر الداكن يتبع تدرّج ويندوز 11 الداكن ويحتفظ بالبنفسجي "
                       "للتحديد والتركيز والحالة النشطة فقط. وكل مظهر مفحوص لتباين "
                       "مقروء في كل الشاشات. الاختيار ثابت من هنا، ولا يتبع إعداد "
                       "الوضع الفاتح/الداكن في ويندوز.",
@@ -1528,7 +1529,7 @@ AR: dict[str, str] = {
     "study.no_pdf": "مفيش ملف",
     "study.reader.zoom_out": "تصغير",
     "study.reader.zoom_in": "تكبير",
-    "study.reader.fit": "ملى العرض",
+    "study.reader.fit": "ملء العرض",
     "study.reader.page": "صفحة",
     "study.reader.go": "اذهب",
     "study.reader.search_placeholder": "ابحث في الملف…",
@@ -1538,6 +1539,7 @@ AR: dict[str, str] = {
     "study.reader.no_matches": "مفيش نتائج",
     "study.reader.copy": "نسخ",
     "study.reader.of": "من {total}",
+    "study.reader.browser_on": "● المتصفح متصل",
     "study.waiting_prompt_title": "وقت الدراسة",
     "study.waiting_prompt_start": "ابدأ",
     "study.waiting_prompt_continue": "كمّل",
