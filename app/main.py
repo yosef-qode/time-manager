@@ -247,13 +247,22 @@ def cmd_show_extension_path() -> int:
     The stable copy in the profile, not the one inside this build: an update
     replaces the app folder, and an extension loaded from there dies with it.
     """
-    from app.resources import is_frozen, stable_extension_dir, sync_extension
+    from app.resources import extension_dir, stable_extension_dir, sync_extension
 
+    # A build with no extension data is a broken build, whatever the profile
+    # already holds: say that first, so a missing folder is never mistaken for
+    # a working one.
+    shipped = extension_dir()
+    if not (shipped / "manifest.json").is_file():
+        print(f"Browser extension folder: {shipped}")
+        print("  !! manifest.json not found, this build is missing its extension data.")
+        return 1
     sync_extension()
     path = stable_extension_dir()
     print(f"Browser extension folder: {path}")
     if not (path / "manifest.json").is_file():
-        print("  !! manifest.json not found, this build is missing its extension data.")
+        print("  !! the copy in the profile could not be written; using the build's own folder:")
+        print(f"     {shipped}")
         return 1
     print("Install it in Chrome/Edge:")
     print("  1. Open chrome://extensions (or edge://extensions)")
