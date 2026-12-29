@@ -102,6 +102,30 @@ def foreground_pid() -> int | None:
         return None
 
 
+def foreground_title() -> str:
+    """Title of the window that has focus, or "" when there is none.
+
+    The day log keeps this beside the app name: "Chrome" says little, "مسائل
+    الفقه — Google Chrome" says what the hour was. It is read from the window,
+    not from the process, so a locked screen or a secure desktop answers "".
+    """
+    if not IS_WINDOWS:
+        return ""
+    try:
+        hwnd = _u32().GetForegroundWindow()
+        if not hwnd:
+            return ""
+        length = _u32().GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return ""
+        buffer = ctypes.create_unicode_buffer(length + 1)
+        _u32().GetWindowTextW(hwnd, buffer, length + 1)
+        return str(buffer.value or "").strip()
+    except Exception:  # noqa: BLE001
+        log.debug("GetWindowText failed.", exc_info=True)
+        return ""
+
+
 def idle_seconds() -> float | None:
     """Seconds since the last keyboard/mouse input, or None if unavailable."""
     if not IS_WINDOWS:

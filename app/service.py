@@ -396,6 +396,8 @@ class AgentService:
 
         self.db: Database | None = None
         self.tracker: Tracker | None = None
+        #: What had focus all day, for the day screen (not a rule).
+        self.day_log = None
         self.engine: RuleEngine | None = None
         self.monitor: MonitorLoop | None = None
         self.bridge: AgentBridge | None = None
@@ -489,6 +491,16 @@ class AgentService:
             self.token = get_or_create_token()
             self.pause_ctl = PauseController(self.db, self.clock)
             self.tracker = Tracker(self.db, self.clock)
+            # The day log is not a rule: it measures the whole day, and it is
+            # what the day screen reads.
+            try:
+                from app.core.tracking.daylog import DayLog
+
+                self.day_log = DayLog(self.db, self.clock)
+                self.db.prune_activity(30)
+            except Exception:  # noqa: BLE001 - a day log is not worth a failed start
+                log.warning("Could not start the day log.", exc_info=True)
+                self.day_log = None
 
             source = self._source or self._build_source()
             controller = self._controller or SystemProcessController()
@@ -583,6 +595,17 @@ class AgentService:
             self.bridge.set_study_provider(self.study_state)
             self.monitor.set_web_state_provider(self.bridge.web_state)
             self.monitor.set_tick_hook(lambda report: self.bridge.on_tick(report.outcomes))
+            if self.day_log is not None:
+                from app.windows.api import foreground_title
+
+                self.monitor.set_day_log(
+                    self.day_log,
+                    active_domain_provider=lambda: (
+                        self.bridge.browsers.active_domain(self.clock.mono())
+                        if self.bridge else ""
+                    ),
+                    title_provider=foreground_title,
+                )
             self.monitor.set_pause_provider(self.pause_ctl)
             # Keep every weekly rule's horizon full. Cheap and idempotent: it
             # only creates the dates that are missing.
@@ -690,6 +713,12 @@ class AgentService:
                 except Exception:  # noqa: BLE001
                     log.debug("IPC stop failed.", exc_info=True)
                 self.ipc = None
+            if getattr(self, "day_log", None) is not None:
+                try:
+                    self.day_log.close()
+                except Exception:  # noqa: BLE001
+                    log.warning("Could not flush the day log.", exc_info=True)
+                self.day_log = None
             if self.tracker is not None:
                 try:
                     self.tracker.close_all()  # flush + seal open sessions

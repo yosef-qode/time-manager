@@ -110,6 +110,9 @@ class MonitorLoop:
         self._bypass_watch = None  # Phase 7: optional BypassWatch
         self._browsers_connected_provider = None  # Phase 7: () -> int
         self._study = None  # StudySessionMachine: dated study sessions
+        self._day_log = None  # DayLog: what had focus all day
+        self._active_domain_provider = None  # () -> the browser's active domain
+        self._title_provider = None  # () -> the focused window's title
 
     # ------------------------------------------------------------------ wiring
     def set_web_state_provider(self, provider) -> None:
@@ -137,6 +140,18 @@ class MonitorLoop:
         """
         self._bypass_watch = watch
         self._browsers_connected_provider = browsers_connected_provider
+
+    def set_day_log(self, day_log, *, active_domain_provider=None,
+                    title_provider=None) -> None:
+        """Record what has focus, for the whole day rather than for a rule.
+
+        `active_domain_provider` answers the domain the browser is on ("" when
+        it is on none), and `title_provider` the focused window's title. Both
+        are optional: without them the log still records apps and games.
+        """
+        self._day_log = day_log
+        self._active_domain_provider = active_domain_provider
+        self._title_provider = title_provider
 
     def set_tick_hook(self, hook) -> None:
         """Phase 4: called with each TickReport (IPC push, UI refresh).
@@ -193,6 +208,7 @@ class MonitorLoop:
 
         snapshot = self._source.snapshot()
         web = self._web_state_provider() if self._web_state_provider else None
+        self._sample_day(snapshot)
         resolved = self._resolver.resolve(rules, snapshot, web_active=web)
 
         # Pause gate: suppressed rules are forced inactive (no counting) and
@@ -270,6 +286,47 @@ class MonitorLoop:
             except Exception:  # noqa: BLE001 - a broken hook must not stop the loop
                 log.warning("Tick hook failed.", exc_info=True)
         return report
+
+    def _sample_day(self, snapshot) -> None:
+        """Hand the day log what has focus right now, once per tick.
+
+        A browser on a page is a site, a known game process is a game, and
+        everything else is an app. Nothing here decides anything: the log
+        measures, and a failure costs one row, never the tick.
+        """
+        if self._day_log is None:
+            return
+        try:
+            from app.core.detection.known import known_executables_for
+            from app.core.tracking.daylog import (
+                KIND_APP, KIND_GAME, KIND_SITE, Sample,
+            )
+
+            exe = snapshot.foreground_exe()
+            sample = None
+            if exe:
+                domain = ""
+                if self._active_domain_provider is not None:
+                    try:
+                        domain = str(self._active_domain_provider() or "")
+                    except Exception:  # noqa: BLE001
+                        domain = ""
+                title = ""
+                if self._title_provider is not None:
+                    try:
+                        title = str(self._title_provider() or "")
+                    except Exception:  # noqa: BLE001
+                        title = ""
+                if domain:
+                    sample = Sample(kind=KIND_SITE, name=domain, title=title,
+                                    domain=domain)
+                elif known_executables_for(exe):
+                    sample = Sample(kind=KIND_GAME, name=exe, title=title)
+                else:
+                    sample = Sample(kind=KIND_APP, name=exe, title=title)
+            self._day_log.poll(sample, idle_seconds=snapshot.idle_seconds)
+        except Exception:  # noqa: BLE001 - the day log never costs a tick
+            log.warning("Could not record the day log sample.", exc_info=True)
 
     def _close_sessions_for_pause(self, rules) -> None:
         suppressible = [

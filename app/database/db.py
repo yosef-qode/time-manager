@@ -26,7 +26,7 @@ from app.core.types import RuleState
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 _SCHEMA_SQL = (Path(__file__).with_name("schema.sql")).read_text(encoding="utf-8")
 
 # v4 (weekly limits): SQLite cannot relax a table CHECK in place, so an
@@ -135,6 +135,25 @@ CREATE TABLE IF NOT EXISTS study_exclusions (
     date       TEXT PRIMARY KEY,
     created_at TEXT NOT NULL
 );
+"""
+
+# v19 (day log): what had focus, for how long, and what it was called. One row
+# per uninterrupted stretch rather than one per tick, so a day is a few hundred
+# rows and not a few thousand. `kind` is app, game or site; `domain` is set for
+# a site and the title is the window title at the time.
+_DAY_LOG_V19 = """
+CREATE TABLE IF NOT EXISTS activity_log (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    day        TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at   TEXT NOT NULL,
+    seconds    INTEGER NOT NULL CHECK (seconds > 0),
+    kind       TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    title      TEXT NOT NULL DEFAULT '',
+    domain     TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_activity_log_day ON activity_log(day, started_at);
 """
 
 # v18 (study questions): what a subject's self-test asks, and what he answered.
@@ -377,6 +396,8 @@ class Database:
             self._migrate_game_executables()
         if current < 18:
             self._migrate_study_questions()
+        if current < 19:
+            self._migrate_day_log()
         self._migrate_away_pause_default()
         self._migrate_default_font()
         if current < SCHEMA_VERSION:
@@ -691,6 +712,23 @@ class Database:
             return
         log.info("Migrating the database to schema v15 (excluded days).")
         self._conn.executescript(_STUDY_EXCLUSIONS_V15)
+        self._conn.commit()
+
+    def _migrate_day_log(self) -> None:
+        """v18 -> v19: the day's activity, one row per stretch.
+
+        Additive: an older build opens the same file and ignores the table. The
+        retention is applied by the caller, not here, so an upgrade never
+        deletes anything he might still want.
+        """
+        assert self._conn is not None
+        row = self._conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='activity_log'"
+        ).fetchone()
+        if row is not None:
+            return
+        log.info("Migrating the database to schema v19 (day log).")
+        self._conn.executescript(_DAY_LOG_V19)
         self._conn.commit()
 
     def _migrate_study_questions(self) -> None:
@@ -1308,6 +1346,74 @@ class Database:
                 "SELECT library_path FROM study_file_paths WHERE library_path IS NOT NULL"
             ).fetchall()
         return [str(row["library_path"]) for row in rows if row["library_path"]]
+
+    # ------------------------------------------------------------- day log
+    def add_activity_row(
+        self,
+        *,
+        day: str,
+        started: str,
+        ended: str,
+        seconds: int,
+        kind: str,
+        name: str,
+        title: str = "",
+        domain: str = "",
+    ) -> None:
+        """One stretch of focus, as the day log measured it."""
+        with self._lock:
+            self._conn.execute(
+                """INSERT INTO activity_log(day,started_at,ended_at,seconds,kind,name,title,domain)
+                   VALUES(?,?,?,?,?,?,?,?)""",
+                (
+                    str(day), str(started), str(ended), int(seconds),
+                    str(kind), str(name), str(title), str(domain),
+                ),
+            )
+            self._conn.commit()
+
+    def activity_for_day(self, day: str) -> list[dict]:
+        """Every stretch recorded for one local day, earliest first."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM activity_log WHERE day=? ORDER BY started_at",
+                (str(day),),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def activity_days(self, limit: int = 30) -> list[str]:
+        """The days that have anything recorded, newest first."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT DISTINCT day FROM activity_log ORDER BY day DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+        return [str(row["day"]) for row in rows]
+
+    def prune_activity(self, keep_days: int = 30) -> int:
+        """Drop rows older than the newest `keep_days` days; returns the count.
+
+        Counted in days that have rows, not calendar days, so a fortnight away
+        from the machine does not silently delete everything on the first run
+        back.
+        """
+        days = self.activity_days(limit=max(1, int(keep_days)) + 1)
+        if len(days) <= keep_days:
+            return 0
+        cutoff = days[int(keep_days) - 1]
+        with self._lock:
+            cursor = self._conn.execute(
+                "DELETE FROM activity_log WHERE day < ?", (cutoff,),
+            )
+            self._conn.commit()
+        return int(cursor.rowcount or 0)
+
+    def clear_activity(self) -> int:
+        """Forget the whole day log; returns how many rows went."""
+        with self._lock:
+            cursor = self._conn.execute("DELETE FROM activity_log")
+            self._conn.commit()
+        return int(cursor.rowcount or 0)
 
     # ------------------------------------------------------- study questions
     def study_questions(self, subject: str | None = None) -> list[dict]:
