@@ -45,6 +45,7 @@ from app.core.monitoring.activity import ActivityPolicy, ActivityResolver
 from app.core.monitoring.monitor import MonitorLoop
 from app.core.pause import PauseController
 from app.core.rules.engine import RuleEngine
+from app.core.study.questions import QuestionImport
 from app.core.rules.matcher import normalize_executable
 from app.core.rules.models import Rule
 from app.core.study.idle_prompt import IDLE_PROMPT_SECONDS
