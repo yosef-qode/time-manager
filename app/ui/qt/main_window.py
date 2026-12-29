@@ -411,6 +411,12 @@ class MainWindow(QMainWindow):
         # The study reader: opened by the monitor's session state, never by a
         # click, and it publishes focus signals the machine reads.
         self._study_window = None
+        #: The sitting that was running on the last tick, and how much of it
+        #: was left, so its end can be told from a skip.
+        self._running_sitting: dict | None = None
+        self._running_remaining: int | None = None
+        #: The questions window of the sitting that just ended, when one is up.
+        self._questions_window = None
         #: The big Start / Continue window, created the first time a sitting
         #: waits for his press.
         self._waiting_prompt = None
@@ -673,6 +679,7 @@ class MainWindow(QMainWindow):
                 self._study_window.close()
                 self._study_window = None
             self._stop_study_sound()
+            self._study_just_ended()
             return
         if active.get("ready"):
             # The book opens when he presses Start, not before: until then the
@@ -682,6 +689,7 @@ class MainWindow(QMainWindow):
                 self._study_window = None
             self._stop_study_sound()
             return
+        self._remember_running(active)
         if self._study_window is None:
             self._open_study_reader(active)
         if self._study_window is not None:
@@ -825,6 +833,67 @@ class MainWindow(QMainWindow):
 
     def _study_window_closed(self) -> None:
         self._study_window = None
+
+    # ------------------------------------------------- study questions window
+    def _remember_running(self, active: dict) -> None:
+        """Keep the sitting that is running, and how much of it is left.
+
+        The end of a sitting is not a signal the machine sends: the snapshot
+        simply stops naming one. What separates "it finished" from "he skipped
+        it, or it was deleted" is how much time was left on the last tick.
+        """
+        if active.get("ready"):
+            return
+        self._running_sitting = dict(active)
+        self._running_remaining = int(active.get("remaining_seconds") or 0)
+
+    def _study_just_ended(self) -> None:
+        """A sitting that ran out opens its questions; a skipped one does not."""
+        running = self._running_sitting
+        remaining = self._running_remaining
+        self._running_sitting = None
+        self._running_remaining = None
+        if not running or remaining is None or remaining > 90:
+            return
+        self.open_study_questions(running)
+
+    def open_study_questions(self, active: dict) -> None:
+        """Ask this sitting's questions, against this sitting's own key."""
+        from app.ui.qt.questions import QuestionsWindow
+
+        try:
+            self.service.ensure_study_questions()
+        except Exception:  # noqa: BLE001 - an empty bank is not a crash
+            log.warning("Could not prepare the questions.", exc_info=True)
+        session = self._session_from_active(active)
+        if session is None:
+            return
+        if self._questions_window is not None:
+            self._questions_window.close()
+        self._questions_window = QuestionsWindow(self.service, session, parent=None)
+        self._questions_window.show()
+        self._questions_window.raise_()
+        self._questions_window.activateWindow()
+
+    def _session_from_active(self, active: dict):
+        from app.core.study.models import StudySession
+
+        try:
+            return StudySession(
+                id=active.get("id"),
+                date=str(active.get("date") or ""),
+                start_time=str(active.get("start_time") or "00:00"),
+                duration_seconds=int(active.get("duration_seconds") or 60),
+                subject=str(active.get("subject") or ""),
+                name=str(active.get("name") or ""),
+                pdf_path=str(active.get("pdf_path") or ""),
+                allowed_apps=tuple(active.get("allowed_apps") or ()),
+                counted_apps=tuple(active.get("counted_apps") or ()),
+                enabled=bool(active.get("enabled", True)),
+            )
+        except Exception:  # noqa: BLE001 - a half-read sitting asks nothing
+            log.warning("Could not read the sitting that just ended.", exc_info=True)
+            return None
 
     def _start_study_sound(self) -> None:
         """Play the study sound, looping, for as long as the session runs.

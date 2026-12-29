@@ -115,3 +115,8 @@ def rain_loop_path() -> Path:
     nothing to trim. The spec bundles `assets/` for exactly this file.
     """
     return bundle_dir() / "assets" / "rain-loop.wav"
+
+
+def study_questions_path() -> Path:
+    """The question bank shipped with the build (may not exist in a dev tree)."""
+    return bundle_dir() / "assets" / "study-questions.json"

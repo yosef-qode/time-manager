@@ -1,0 +1,189 @@
+"""Tests for the questions a sitting asks, and the answers it keeps.
+
+Two layers, the same split the reader uses: the parsing and matching is pure
+and runs anywhere, and the database round trip proves that re-importing a file
+does not move an answer to a different question.
+"""
+
+import json
+
+import pytest
+
+from app.core.study.questions import (
+    FORMAT,
+    Question,
+    page_range_from_text,
+    parse_questions,
+    questions_for_range,
+    subject_matches,
+)
+
+
+def _file(subjects: list[dict]) -> str:
+    return json.dumps({"format": FORMAT, "subjects": subjects}, ensure_ascii=False)
+
+
+# ------------------------------------------------------------------ parsing
+
+
+def test_one_subject_at_the_top_is_enough() -> None:
+    text = json.dumps({
+        "format": FORMAT,
+        "subject": "فقه",
+        "questions": [
+            {"pages": "11-20", "q": "ما تعريف الزكاة؟", "a": "إخراج جزء مخصوص"},
+            {"q": "ما حكم البيع؟"},
+        ],
+    }, ensure_ascii=False)
+    parsed = parse_questions(text)
+    assert parsed.ok
+    assert parsed.count == 2
+    assert parsed.questions[0].page_from == 11
+    assert parsed.questions[0].page_to == 20
+    assert parsed.questions[0].answer == "إخراج جزء مخصوص"
+    # A question with no range belongs to the whole subject.
+    assert parsed.questions[1].page_from is None
+
+
+def test_several_subjects_in_one_file() -> None:
+    parsed = parse_questions(_file([
+        {"subject": "فقه", "questions": [{"pages": "1-20", "q": "سؤال"}]},
+        {"subject": "منطق", "questions": [{"pages": "١-٤", "q": "سؤال تاني"}]},
+    ]))
+    assert parsed.ok
+    assert [q.subject for q in parsed.questions] == ["فقه", "منطق"]
+    assert parsed.questions[1].page_from == 1
+    assert parsed.questions[1].page_to == 4
+
+
+def test_a_file_with_the_wrong_format_is_refused_whole() -> None:
+    parsed = parse_questions(json.dumps({"format": "something/else", "subject": "فقه"}))
+    assert not parsed.ok
+    assert parsed.count == 0
+    assert parsed.problems[0].key == "questions.problem.format"
+
+
+def test_bad_entries_are_named_and_the_rest_are_kept() -> None:
+    parsed = parse_questions(_file([{
+        "subject": "فقه",
+        "questions": [
+            {"pages": "11-20", "q": "سؤال"},
+            {"pages": "11-20"},
+            {"pages": "من 11 لـ 20", "q": "سؤال بردو"},
+            "not an object",
+        ],
+    }]))
+    assert parsed.count == 2
+    assert [p.key for p in parsed.problems] == [
+        "questions.problem.no_text",
+        "questions.problem.entry_not_object",
+    ]
+
+
+def test_a_group_without_a_subject_is_a_problem() -> None:
+    parsed = parse_questions(_file([{"questions": [{"q": "سؤال"}]}]))
+    assert not parsed.ok
+    assert parsed.problems[0].key == "questions.problem.no_subject"
+
+
+# ------------------------------------------------------------- page ranges
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("فقه تسميع ١١-٢٠", (11, 20)),
+    ("فقه تسميع 11-20", (11, 20)),
+    ("صفحة 11 لصفحة 20", (11, 20)),
+    ("مراجعة 21 – 27", (21, 27)),
+    ("فقه تسميع 5", None),
+    ("تسميع 1-8", (1, 8)),
+    ("", None),
+])
+def test_page_range_from_a_sitting_name(text, expected) -> None:
+    assert page_range_from_text(text) == expected
+
+
+def test_a_range_written_backwards_is_still_a_range() -> None:
+    assert page_range_from_text("تسميع 20-11") == (11, 20)
+
+
+# ----------------------------------------------------------------- matching
+
+
+def test_subject_names_match_through_the_extra_word() -> None:
+    assert subject_matches("فلسفة عامة", "فلسفة")
+    assert subject_matches("فقه", "فقه")
+    assert not subject_matches("فقه", "منطق")
+    # A word that merely starts the same is not the same subject.
+    assert not subject_matches("فقه", "فق")
+
+
+def test_questions_for_range_takes_overlaps_and_unranged() -> None:
+    questions = [
+        Question("فقه", "q1", 11, 20),
+        Question("فقه", "q2", 21, 30),
+        Question("فقه", "q3"),          # whole subject
+        Question("منطق", "q4", 11, 20),  # other subject
+    ]
+    picked = questions_for_range(questions, "فقه", 15, 20)
+    assert [q.text for q in picked] == ["q1", "q3"]
+    # A sitting with no range gets the whole subject rather than nothing.
+    assert [q.text for q in questions_for_range(questions, "فقه", None, None)] == [
+        "q1", "q2", "q3",
+    ]
+
+
+# --------------------------------------------------------------- database
+
+
+def test_import_keeps_the_answers_that_stay(tmp_path) -> None:
+    from app.database.db import Database
+
+    db = Database(tmp_path / "tm.db").connect()
+    try:
+        first = json.dumps({
+            "format": FORMAT,
+            "subject": "فقه",
+            "questions": [
+                {"pages": "11-20", "q": "سؤال أول", "a": "إجابة"},
+                {"pages": "11-20", "q": "سؤال تاني"},
+            ],
+        }, ensure_ascii=False)
+        from app.core.study.questions import parse_questions as parse
+
+        rows = [
+            {"page_from": q.page_from, "page_to": q.page_to, "text": q.text, "answer": q.answer}
+            for q in parse(first).questions
+        ]
+        db.replace_study_questions("فقه", rows)
+        stored = db.study_questions("فقه")
+        assert len(stored) == 2
+        first_id = stored[0]["id"]
+        db.save_study_answer(
+            first_id, "2026-12-29|13:00|فقه|تسميع 11-20", "ما كتبه هو",
+            date="2026-12-29", start="13:00", subject="فقه", name="تسميع 11-20",
+        )
+
+        # The same two questions, one word changed in the second: the first
+        # keeps its row and its answer, the second keeps its id too.
+        second = json.dumps({
+            "format": FORMAT,
+            "subject": "فقه",
+            "questions": [
+                {"pages": "11-20", "q": "سؤال أول", "a": "إجابة"},
+                {"pages": "11-20", "q": "سؤال تاني معدّل"},
+            ],
+        }, ensure_ascii=False)
+        rows = [
+            {"page_from": q.page_from, "page_to": q.page_to, "text": q.text, "answer": q.answer}
+            for q in parse(second).questions
+        ]
+        db.replace_study_questions("فقه", rows)
+        assert db.study_answers("2026-12-29|13:00|فقه|تسميع 11-20") == {first_id: "ما كتبه هو"}
+
+        # A question the file drops takes its answers with it.
+        rows = rows[:1]
+        db.replace_study_questions("فقه", rows)
+        assert len(db.study_questions("فقه")) == 1
+        assert db.study_answers("2026-12-29|13:00|فقه|تسميع 11-20") == {first_id: "ما كتبه هو"}
+    finally:
+        db.close()

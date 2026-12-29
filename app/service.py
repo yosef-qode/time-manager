@@ -1174,6 +1174,80 @@ class AgentService:
         """The private folder the study PDFs live in (inside the profile)."""
         return StudyLibrary(Path(profile_dir()) / "study")
 
+    # ---------------------------------------------------- study questions
+    def import_study_questions(self, text: str) -> "QuestionImport":
+        """Read a questions file and store it; answers already given stay put."""
+        from app.core.study.questions import parse_questions
+
+        parsed = parse_questions(text)
+        if self.db is None:
+            return parsed
+        by_subject: dict[str, list[dict]] = {}
+        for question in parsed.questions:
+            by_subject.setdefault(question.subject, []).append({
+                "page_from": question.page_from,
+                "page_to": question.page_to,
+                "text": question.text,
+                "answer": question.answer,
+            })
+        for subject, rows in by_subject.items():
+            self.db.replace_study_questions(subject, rows)
+        return parsed
+
+    def import_study_questions_file(self, path: str) -> "QuestionImport":
+        """The same, from a file he picked."""
+        text = Path(path).read_text(encoding="utf-8")
+        return self.import_study_questions(text)
+
+    def ensure_study_questions(self) -> int:
+        """Seed the shipped question bank once, into a profile that has none.
+
+        Only when the table is empty: a profile that has questions is never
+        overwritten by the bundle, so editing or importing his own is final.
+        """
+        if self.db is None:
+            return 0
+        try:
+            if self.db.study_questions():
+                return 0
+        except Exception:  # noqa: BLE001 - a questions table is not worth a crash
+            log.warning("Could not read the stored questions.", exc_info=True)
+            return 0
+        from app.resources import study_questions_path
+
+        path = study_questions_path()
+        if not path.exists():
+            return 0
+        try:
+            parsed = self.import_study_questions(path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            log.warning("Could not seed the study questions.", exc_info=True)
+            return 0
+        return parsed.count
+
+    def study_questions_for(self, session) -> list:
+        """The questions one sitting should ask, by subject and page range."""
+        from app.core.study.questions import (
+            Question, page_range_from_text, questions_for_range,
+        )
+
+        if self.db is None:
+            return []
+        stored = [
+            Question(
+                subject=str(row["subject"]),
+                text=str(row["text"]),
+                page_from=None if row["page_from"] is None else int(row["page_from"]),
+                page_to=None if row["page_to"] is None else int(row["page_to"]),
+                answer=str(row["answer"] or ""),
+                id=int(row["id"]),
+            )
+            for row in self.db.study_questions()
+        ]
+        span = page_range_from_text(getattr(session, "name", "") or "")
+        low, high = span if span else (None, None)
+        return questions_for_range(stored, getattr(session, "subject", ""), low, high)
+
     def study_books(self) -> list[tuple[str, str]]:
         """(subject, the file's name) for every subject that has a book.
 

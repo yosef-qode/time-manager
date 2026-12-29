@@ -26,7 +26,7 @@ from app.core.types import RuleState
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 _SCHEMA_SQL = (Path(__file__).with_name("schema.sql")).read_text(encoding="utf-8")
 
 # v4 (weekly limits): SQLite cannot relax a table CHECK in place, so an
@@ -135,6 +135,37 @@ CREATE TABLE IF NOT EXISTS study_exclusions (
     date       TEXT PRIMARY KEY,
     created_at TEXT NOT NULL
 );
+"""
+
+# v18 (study questions): what a subject's self-test asks, and what he answered.
+# A question carries its own page range, so the same table serves every subject
+# without a second mapping table: the sitting's range picks the questions.
+_STUDY_QUESTIONS_V18 = """
+CREATE TABLE IF NOT EXISTS study_questions (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    subject    TEXT NOT NULL,
+    page_from  INTEGER NULL,
+    page_to    INTEGER NULL,
+    text       TEXT NOT NULL,
+    answer     TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_study_questions_subject
+    ON study_questions(subject);
+CREATE TABLE IF NOT EXISTS study_answers (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    question_id    INTEGER NOT NULL REFERENCES study_questions(id) ON DELETE CASCADE,
+    session_key    TEXT NOT NULL,
+    session_date   TEXT NOT NULL DEFAULT '',
+    session_start  TEXT NOT NULL DEFAULT '',
+    session_subject TEXT NOT NULL DEFAULT '',
+    session_name   TEXT NOT NULL DEFAULT '',
+    answer         TEXT NOT NULL,
+    updated_at     TEXT NOT NULL,
+    UNIQUE(question_id, session_key)
+);
+CREATE INDEX IF NOT EXISTS idx_study_answers_session
+    ON study_answers(session_key);
 """
 
 # v9 (study schedules): the DDL schema.sql carries, for an older profile.
@@ -344,6 +375,8 @@ class Database:
             self._migrate_website_targets()
         if current < 17:
             self._migrate_game_executables()
+        if current < 18:
+            self._migrate_study_questions()
         self._migrate_away_pause_default()
         self._migrate_default_font()
         if current < SCHEMA_VERSION:
@@ -658,6 +691,25 @@ class Database:
             return
         log.info("Migrating the database to schema v15 (excluded days).")
         self._conn.executescript(_STUDY_EXCLUSIONS_V15)
+        self._conn.commit()
+
+    def _migrate_study_questions(self) -> None:
+        """v17 -> v18: the questions a subject asks, and his answers.
+
+        Two new tables and nothing else: no existing row is read, rewritten or
+        dropped, so an older build opens the same file and simply does not see
+        them. The answers name the sitting they belong to by key, and carry a
+        copy of its date, start, subject and name, so they still read correctly
+        after the sitting itself is deleted or the plan is replaced.
+        """
+        assert self._conn is not None
+        row = self._conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='study_questions'"
+        ).fetchone()
+        if row is not None:
+            return
+        log.info("Migrating the database to schema v18 (study questions).")
+        self._conn.executescript(_STUDY_QUESTIONS_V18)
         self._conn.commit()
 
     def _migrate_study_plan_fingerprint(self) -> None:
@@ -1256,6 +1308,113 @@ class Database:
                 "SELECT library_path FROM study_file_paths WHERE library_path IS NOT NULL"
             ).fetchall()
         return [str(row["library_path"]) for row in rows if row["library_path"]]
+
+    # ------------------------------------------------------- study questions
+    def study_questions(self, subject: str | None = None) -> list[dict]:
+        """Every stored question, or one subject's, in file order."""
+        with self._lock:
+            if subject is None:
+                rows = self._conn.execute(
+                    "SELECT * FROM study_questions ORDER BY subject, id"
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM study_questions WHERE subject=? ORDER BY id",
+                    (str(subject),),
+                ).fetchall()
+        return [dict(row) for row in rows]
+
+    def replace_study_questions(self, subject: str, rows: list[dict]) -> int:
+        """Store one subject's questions, keeping the ids of the ones that stayed.
+
+        A question is the same question when its range and its text are the
+        same. That row is updated in place, so the answers already written
+        against it stay where they are; a row the file no longer has is
+        deleted, and its answers go with it.
+        """
+        subject = str(subject)
+        with self._lock:
+            existing = {
+                (int(row["page_from"] or 0), int(row["page_to"] or 0), str(row["text"])): int(row["id"])
+                for row in self._conn.execute(
+                    "SELECT id, page_from, page_to, text FROM study_questions WHERE subject=?",
+                    (subject,),
+                ).fetchall()
+            }
+            kept: set[int] = set()
+            now = utcnow_iso()
+            for row in rows:
+                key = (
+                    int(row.get("page_from") or 0),
+                    int(row.get("page_to") or 0),
+                    str(row.get("text") or ""),
+                )
+                found = existing.get(key)
+                if found is not None:
+                    kept.add(found)
+                    self._conn.execute(
+                        "UPDATE study_questions SET answer=? WHERE id=?",
+                        (str(row.get("answer") or ""), found),
+                    )
+                    continue
+                cursor = self._conn.execute(
+                    """INSERT INTO study_questions(subject,page_from,page_to,text,answer,created_at)
+                       VALUES(?,?,?,?,?,?)""",
+                    (
+                        subject,
+                        row.get("page_from"),
+                        row.get("page_to"),
+                        str(row.get("text") or ""),
+                        str(row.get("answer") or ""),
+                        now,
+                    ),
+                )
+                kept.add(int(cursor.lastrowid))
+            gone = [row_id for row_id in existing.values() if row_id not in kept]
+            for row_id in gone:
+                self._conn.execute("DELETE FROM study_answers WHERE question_id=?", (row_id,))
+                self._conn.execute("DELETE FROM study_questions WHERE id=?", (row_id,))
+            self._conn.commit()
+        return len(kept)
+
+    def study_answers(self, session_key: str) -> dict[int, str]:
+        """What he answered in one sitting, keyed by question id."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT question_id, answer FROM study_answers WHERE session_key=?",
+                (str(session_key),),
+            ).fetchall()
+        return {int(row["question_id"]): str(row["answer"]) for row in rows}
+
+    def save_study_answer(
+        self,
+        question_id: int,
+        session_key: str,
+        answer: str,
+        *,
+        date: str = "",
+        start: str = "",
+        subject: str = "",
+        name: str = "",
+    ) -> None:
+        """Remember one answer against the sitting that was running.
+
+        The sitting's own fields are copied in beside the key: an answer stays
+        readable after the sitting is deleted or the plan is replaced, which is
+        the whole point of keeping it.
+        """
+        with self._lock:
+            self._conn.execute(
+                """INSERT INTO study_answers(question_id,session_key,session_date,
+                   session_start,session_subject,session_name,answer,updated_at)
+                   VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(question_id,session_key)
+                   DO UPDATE SET answer=excluded.answer, updated_at=excluded.updated_at""",
+                (
+                    int(question_id), str(session_key), str(date), str(start),
+                    str(subject), str(name), str(answer), utcnow_iso(),
+                ),
+            )
+            self._conn.commit()
 
     def move_study_progress(self, old_path: str, new_path: str) -> bool:
         """Carry the page he stopped at from one copy of a file to another.
