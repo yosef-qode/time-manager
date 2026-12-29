@@ -220,7 +220,7 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "strict_relaunch_guard_seconds": 300,
     "theme": "system",
     "language": "en",
-    "launch_at_startup": False,
+    "launch_at_startup": True,
     "start_minimized": False,
     "notifications_enabled": True,
     "heartbeat_persist_seconds": 5,
@@ -400,6 +400,7 @@ class Database:
             self._migrate_day_log()
         self._migrate_away_pause_default()
         self._migrate_default_font()
+        self._migrate_startup_default()
         if current < SCHEMA_VERSION:
             self._conn.execute(
                 "INSERT OR REPLACE INTO schema_version(version, applied_at) VALUES(?, ?)",
@@ -520,6 +521,29 @@ class Database:
             self.set_setting(marker, "1")
         except Exception:  # noqa: BLE001 - a settings migration must not block startup
             log.debug("Could not migrate the away-pause default.", exc_info=True)
+
+    def _migrate_startup_default(self) -> None:
+        """Turn autostart on for a profile that still carries the old default.
+
+        It shipped off, so a stored False is what the app wrote on the first
+        run rather than a decision - and the app is only useful if it comes
+        back after a login. Once per profile, with a marker, and logged: a
+        setting that changes itself should be visible. Turning it off in
+        Settings afterwards sticks, because the marker is already set.
+        """
+        assert self._conn is not None
+        marker = "launch_at_startup_default_migrated"
+        try:
+            if self.get_setting(marker):
+                return
+            stored = self.get_setting("launch_at_startup")
+            if stored is None or not bool(stored):
+                self.set_setting("launch_at_startup", True)
+                log.info("Autostart turned on: the stored value was still the "
+                         "old default of off.")
+            self.set_setting(marker, "1")
+        except Exception:  # noqa: BLE001 - a settings migration must not block startup
+            log.debug("Could not migrate the autostart default.", exc_info=True)
 
     def _migrate_default_font(self) -> None:
         """Make IBM Plex Sans Arabic the default face, once per profile.

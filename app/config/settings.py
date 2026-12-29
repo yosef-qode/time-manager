@@ -100,10 +100,17 @@ class AppSettings:
 
     theme: str = DEFAULT_THEME  # airy|navy|fluent
     language: str = "en"
-    launch_at_startup: bool = False
+    #: On by default: he asked for the agent to come back after a login, and a
+    #: limit that is not running is a limit that does not hold. The switch
+    #: stays in Settings, and turning it off deletes the Run entry.
+    launch_at_startup: bool = True
     #: The portable build adds itself to the Start menu on first run.
     #: Per-user only, and turning it off removes the shortcut.
     start_menu_shortcut: bool = True
+    #: The desktop icon, kept by the app: rewritten on every launch so an
+    #: update cannot leave it pointing at a folder that is gone, and put back
+    #: if it was lost. Turning it off removes it.
+    desktop_shortcut: bool = True
     start_minimized: bool = False
     notifications_enabled: bool = True
     ipc_port: int = IPC_DEFAULT_PORT

@@ -114,38 +114,85 @@ def test_the_run_entry_follows_the_exe_after_an_update(monkeypatch, tmp_path):
 
 
 # --------------------------------------------------------- the launch itself
-def test_a_launch_repairs_both_pointers(monkeypatch, tmp_path):
-    """`_add_to_start_menu` is what runs before any widget exists."""
+def _launch(monkeypatch, *, startup_on=True, start_menu=True, desktop=True,
+            stored=""):
+    """Run the per-launch sync with fakes, and report what it did."""
     from types import SimpleNamespace
 
     from app.ui.qt import app as app_module
 
-    called: list[tuple[str, object]] = []
-
+    done: list[tuple[str, object]] = []
     monkeypatch.setattr(shortcuts, "sync_with_setting",
-                        lambda enabled, **kw: called.append(("shortcut", enabled)))
+                        lambda enabled, **kw: done.append(("start_menu", enabled)))
+    monkeypatch.setattr(shortcuts, "ensure_desktop",
+                        lambda enabled, **kw: done.append(("desktop", enabled)))
     monkeypatch.setattr(startup, "sync_with_setting",
-                        lambda enabled, **kw: called.append(("run", enabled)))
+                        lambda enabled, **kw: done.append(("run", enabled)))
 
+    db = _FakeDB()
+    if stored:
+        db.values["last_exe_path"] = stored
     service = SimpleNamespace(settings=SimpleNamespace(
-        start_menu_shortcut=True, launch_at_startup=True))
+        start_menu_shortcut=start_menu, desktop_shortcut=desktop,
+        launch_at_startup=startup_on), db=db)
     app_module._add_to_start_menu(service)
-    assert called == [("shortcut", True), ("run", True)]
+    return done, db
+
+
+def test_a_launch_rewrites_every_pointer_it_owns(monkeypatch):
+    done, db = _launch(monkeypatch)
+    assert done == [("start_menu", True), ("desktop", True), ("run", True)]
+    assert db.values["last_exe_path"]      # so the next move is visible
 
 
 def test_autostart_off_leaves_the_run_key_alone(monkeypatch):
     """A Run entry he made himself is not deleted by a launch."""
-    from types import SimpleNamespace
+    done, _ = _launch(monkeypatch, startup_on=False)
+    assert ("run", True) not in done
 
-    from app.ui.qt import app as app_module
 
-    called: list[tuple[str, object]] = []
-    monkeypatch.setattr(shortcuts, "sync_with_setting",
-                        lambda enabled, **kw: called.append(("shortcut", enabled)))
-    monkeypatch.setattr(startup, "sync_with_setting",
-                        lambda enabled, **kw: called.append(("run", enabled)))
+def test_the_desktop_icon_is_not_forced_on_him(monkeypatch):
+    done, _ = _launch(monkeypatch, desktop=False)
+    assert ("desktop", True) not in done
 
-    service = SimpleNamespace(settings=SimpleNamespace(
-        start_menu_shortcut=True, launch_at_startup=False))
-    app_module._add_to_start_menu(service)
-    assert called == [("shortcut", True)]
+
+def test_a_moved_folder_still_rewrites_the_pointers(monkeypatch):
+    """The update case: a new folder, the same repair."""
+    done, db = _launch(monkeypatch, stored=r"C:\Apps\TM-1.8.25\TimeManagerTray.exe")
+    assert ("start_menu", True) in done
+    assert ("desktop", True) in done
+    assert ("run", True) in done
+    assert db.values["last_exe_path"] != r"C:\Apps\TM-1.8.25\TimeManagerTray.exe"
+
+
+# ------------------------------------------------- and when the folder moved
+class _FakeDB:
+    def __init__(self, **values):
+        self.values = dict(values)
+
+    def get_setting(self, key, default=None):
+        return self.values.get(key, default)
+
+    def set_setting(self, key, value):
+        self.values[key] = value
+
+
+def test_the_desktop_entry_is_written_for_the_running_exe(tmp_path, monkeypatch):
+    home = tmp_path / "profile"
+    made: list[str] = []
+    new = str(tmp_path / "Apps" / "1.8.26" / "TimeManagerTray.exe")
+    monkeypatch.setattr(shortcuts, "launch_target", lambda: (new, ""))
+
+    assert shortcuts.ensure_desktop(True, home=home, creator=_creator(made),
+                                   platform_ok=True)
+    link = shortcuts.desktop_shortcut_path(home=home)
+    assert link.read_text(encoding="utf-8").split("|")[0] == new
+
+    # Turning it off removes it, and nothing is left behind.
+    assert shortcuts.ensure_desktop(False, home=home, platform_ok=True)
+    assert not link.exists()
+
+
+def test_the_desktop_icon_has_a_stable_name() -> None:
+    """The name cannot change per version, or he ends up with two icons."""
+    assert shortcuts.desktop_shortcut_path().name == shortcuts.LINK_NAME

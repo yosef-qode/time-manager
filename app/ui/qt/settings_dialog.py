@@ -305,6 +305,15 @@ class SettingsPage(QWidget):
         self.start_menu.toggled.connect(self._save_start_menu)
         general_form.addRow("", self.start_menu)
 
+        # The desktop icon, kept the same way: the app writes it on every
+        # launch, so an update cannot leave it pointing at a folder that is
+        # gone, and turning it off removes it instead of forgetting it.
+        self.desktop_shortcut = QCheckBox()
+        self.desktop_shortcut.setChecked(bool(
+            getattr(service.settings, "desktop_shortcut", True)))
+        self.desktop_shortcut.toggled.connect(self._save_desktop_shortcut)
+        general_form.addRow("", self.desktop_shortcut)
+
         self.font_combo = ComboBox()
         self._font_keys: list[str] = []
         for key, label in fonts_available():
@@ -703,6 +712,8 @@ class SettingsPage(QWidget):
         self.startup.setText(tr("set.startup"))
         self.start_menu.setText(tr("set.start_menu_shortcut"))
         self.start_menu.setToolTip(tr("set.start_menu_shortcut_hint"))
+        self.desktop_shortcut.setText(tr("set.desktop_shortcut"))
+        self.desktop_shortcut.setToolTip(tr("set.desktop_shortcut_hint"))
         self.notifications.setText(tr("set.notifications"))
         self._font_label.setText(tr("set.font"))
         self.backup_button.setText(tr("set.backup_now"))
@@ -967,6 +978,21 @@ class SettingsPage(QWidget):
         except Exception:  # noqa: BLE001 - the row must not raise at the user
             log.debug("Could not sync the Start menu shortcut.", exc_info=True)
 
+    def _save_desktop_shortcut(self, checked: bool) -> None:
+        """Apply the desktop icon now: on writes it, off removes it."""
+        try:
+            settings = load_settings()
+            settings.desktop_shortcut = bool(checked)
+            save_settings(settings)
+        except Exception:  # noqa: BLE001 - a settings write must not break the row
+            log.debug("Could not store the desktop shortcut choice.", exc_info=True)
+        try:
+            from app.windows import shortcuts
+
+            shortcuts.ensure_desktop(bool(checked))
+        except Exception:  # noqa: BLE001 - the row must not raise at the user
+            log.debug("Could not sync the desktop shortcut.", exc_info=True)
+
     def _save_pause_after(self, minutes: int) -> None:
         """How long nobody at the machine pauses a session. 0 keeps it running."""
         self.service.set_study_away_pause_seconds(int(minutes) * 60)
@@ -1191,6 +1217,7 @@ class SettingsPage(QWidget):
         settings = self.service.settings
         settings.launch_at_startup = self.startup.isChecked()
         settings.start_menu_shortcut = self.start_menu.isChecked()
+        settings.desktop_shortcut = self.desktop_shortcut.isChecked()
         settings.language = current_language()
         save_settings(settings)
 

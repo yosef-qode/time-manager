@@ -75,26 +75,54 @@ def wants_first_run_tour(service: AgentService) -> bool:
 
 
 def _add_to_start_menu(service) -> None:
-    """The portable build's Start-menu entry: per-user, quiet, Windows only.
+    """Keep the shortcuts and the autostart entry pointing at this build.
 
-    Called once per launch, before any widget exists. `ensure` never raises and
-    never shows anything: a shortcut that cannot be written is logged and the
-    app starts normally, which is the whole point of doing it here rather than
-    in the window.
+    Called once per launch, before any widget exists, and it does the same
+    three things every time rather than trusting a stored path:
+
+    * the Start-menu entry (per-user, Windows only),
+    * the desktop shortcut, when the setting is on,
+    * the Run entry that starts the app with Windows, when that is on.
+
+    An update is a new folder, so every one of those held an absolute path to
+    a folder that is then deleted: that is why the icon and the autostart went
+    away. Rewriting them on each launch, from the exe that is running now, is
+    what makes them survive an update - and it also covers extracting a new
+    build over the old folder, where nothing changed but the folder's contents.
+
+    The stored path is only used to say in the log that the app moved. Nothing
+    here raises: a shortcut that cannot be written is logged and the app starts
+    normally, which is the whole point of doing it here.
     """
+    import sys
+    from pathlib import Path
+
     try:
+        from app.core.launch_repair import moved as app_moved
         from app.windows import shortcuts, startup
 
+        settings = service.settings
+        current = str(Path(sys.executable).resolve())
+        db = getattr(service, "db", None)
+        stored = ""
+        try:
+            stored = str(db.get_setting("last_exe_path", "") or "") if db is not None else ""
+        except Exception:  # noqa: BLE001 - a missing row means a first run
+            stored = ""
+        if app_moved(current, stored):
+            log.info("The app moved from %s to %s; repointing its shortcuts.",
+                     stored, current)
+
         shortcuts.sync_with_setting(
-            bool(getattr(service.settings, "start_menu_shortcut", True)))
-        # The Run entry holds an absolute path to a versioned folder, so an
-        # update left it pointing at a build that is no longer there. Refresh
-        # it on every launch while autostart is on; when it is off, the Run key
-        # is left exactly as it is (he may have put his own entry there).
-        if bool(getattr(service.settings, "launch_at_startup", False)):
+            bool(getattr(settings, "start_menu_shortcut", True)))
+        shortcuts.ensure_desktop(
+            bool(getattr(settings, "desktop_shortcut", True)))
+        if bool(getattr(settings, "launch_at_startup", False)):
             startup.sync_with_setting(True)
+        if db is not None:
+            db.set_setting("last_exe_path", current)
     except Exception:  # noqa: BLE001 - a shortcut must never cost a launch
-        log.debug("Could not sync the Start menu shortcut.", exc_info=True)
+        log.debug("Could not sync the launch entries.", exc_info=True)
 
 
 def run_gui(db_path: str | None = None, *, notifier_out: list | None = None) -> int:

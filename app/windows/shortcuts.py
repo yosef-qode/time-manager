@@ -61,6 +61,77 @@ def shortcut_path(*, appdata: str | os.PathLike | None = None,
     return start_menu_dir(appdata) / name
 
 
+def desktop_dir(home: str | os.PathLike | None = None) -> Path:
+    """The user's desktop folder, or where it would be.
+
+    `%USERPROFILE%\Desktop` first, then the OneDrive copy Windows redirects it
+    to on many machines: a shortcut written to the wrong one of those two is a
+    shortcut he never sees, which is how "the icon disappeared" happens.
+    """
+    if home is not None:
+        return Path(home) / "Desktop"
+    profile = os.environ.get("USERPROFILE") or str(Path.home())
+    onedrive = os.environ.get("OneDrive") or os.environ.get("OneDriveConsumer")
+    candidates = []
+    if onedrive:
+        candidates.append(Path(onedrive) / "Desktop")
+    candidates.append(Path(profile) / "Desktop")
+    for candidate in candidates:
+        try:
+            if candidate.is_dir():
+                return candidate
+        except OSError:
+            continue
+    return candidates[-1]
+
+
+def desktop_shortcut_path(*, home: str | os.PathLike | None = None,
+                          name: str = LINK_NAME) -> Path:
+    """Where the desktop shortcut lives for this user."""
+    return desktop_dir(home) / name
+
+
+def ensure_desktop(
+    enabled: bool,
+    *,
+    home: str | os.PathLike | None = None,
+    name: str = LINK_NAME,
+    creator: Callable[[Path, str, str, str], bool] | None = None,
+    platform_ok: bool | None = None,
+    target: str | None = None,
+    arguments: str | None = None,
+) -> bool:
+    """The same job as `ensure`, on the desktop instead of the Start menu.
+
+    Only ever called for a desktop shortcut that already existed: an update
+    repairs what is there and never adds an icon he did not ask for.
+    """
+    if platform_ok is None:
+        platform_ok = _platform_ok()
+    if not platform_ok:
+        return False
+    path = desktop_shortcut_path(home=home, name=name)
+    try:
+        if not enabled:
+            if path.exists():
+                path.unlink()
+                return True
+            return False
+        path.parent.mkdir(parents=True, exist_ok=True)
+        exe, args = launch_target()
+        make = creator or _create_lnk
+        fresh = path.with_name(path.name + ".new")
+        made = bool(make(fresh, target or exe,
+                         arguments if arguments is not None else args, APP_NAME))
+        if made:
+            os.replace(fresh, path)
+            log.info("Desktop shortcut written: %s -> %s", path, target or exe)
+        return made
+    except Exception:  # noqa: BLE001 - never block startup over a shortcut
+        log.warning("Could not update the desktop shortcut.", exc_info=True)
+        return False
+
+
 def launch_target() -> tuple[str, str]:
     """(executable, arguments) the shortcut should start.
 
