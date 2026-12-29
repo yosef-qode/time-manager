@@ -58,6 +58,14 @@ def nav_pixmap(kind: str, color: str, size: int = 18) -> QPixmap:
                            s * 0.16 + row * (cell + gap), cell, cell),
                     cell * 0.32, cell * 0.32,
                 )
+    elif kind == "day":                 # a day as a line: one stretch, one gap
+        painter.drawLine(QPointF(s * 0.14, s * 0.5), QPointF(s * 0.86, s * 0.5))
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QBrush(ink))
+        painter.drawRoundedRect(QRectF(s * 0.16, s * 0.36, s * 0.26, s * 0.28),
+                                s * 0.06, s * 0.06)
+        painter.drawRoundedRect(QRectF(s * 0.58, s * 0.36, s * 0.26, s * 0.28),
+                                s * 0.06, s * 0.06)
     elif kind == "sessions":            # a clock face
         radius = s * 0.34
         painter.drawEllipse(QRectF(s / 2 - radius, s / 2 - radius,

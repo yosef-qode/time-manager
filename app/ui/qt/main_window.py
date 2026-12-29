@@ -131,12 +131,13 @@ class MainWindow(QMainWindow):
         side.addSpacing(10)
 
         self.nav_dashboard = QPushButton(tr("nav.dashboard"))
+        self.nav_day = QPushButton(tr("nav.day"))
         self.nav_sessions = QPushButton(tr("nav.sessions"))
         self.nav_reports = QPushButton(tr("nav.reports"))
         self.nav_rules = QPushButton(tr("nav.rules"))
         self.nav_settings = QPushButton(tr("nav.settings"))
-        for button in (self.nav_dashboard, self.nav_sessions, self.nav_reports,
-                       self.nav_rules, self.nav_settings):
+        for button in (self.nav_dashboard, self.nav_day, self.nav_sessions,
+                       self.nav_reports, self.nav_rules, self.nav_settings):
             button.setObjectName("Nav")
             button.setCheckable(True)
             button.setCursor(Qt.PointingHandCursor)
@@ -144,6 +145,7 @@ class MainWindow(QMainWindow):
         # Every item carries its own glyph; the open one is a filled pill.
         self._nav_kinds = {
             self.nav_dashboard: "dashboard",
+            self.nav_day: "day",
             self.nav_sessions: "sessions",
             self.nav_reports: "reports",
             self.nav_rules: "rules",
@@ -151,6 +153,7 @@ class MainWindow(QMainWindow):
         }
         self.nav_dashboard.setChecked(True)
         self.nav_dashboard.clicked.connect(lambda: self._select_nav("dashboard"))
+        self.nav_day.clicked.connect(lambda: self._select_nav("day"))
         self.nav_sessions.clicked.connect(lambda: self._select_nav("sessions"))
         self.nav_reports.clicked.connect(lambda: self._select_nav("reports"))
         self.nav_rules.clicked.connect(lambda: self._select_nav("rules"))
@@ -399,6 +402,12 @@ class MainWindow(QMainWindow):
         self.sessions.skip_requested.connect(self._skip_study_session)
         self.pages.addWidget(self.sessions)
 
+        # The day screen: what had focus all day, apart from any rule.
+        from app.ui.qt.day import DayPage
+
+        self.day_page = DayPage(self.service)
+        self.pages.addWidget(self.day_page)
+
         # Settings is a page in the same stack as the rest, not a window he has
         # to close: the sidebar lands on it like any other screen.
         self.settings_page = SettingsPage(self.service)
@@ -540,13 +549,22 @@ class MainWindow(QMainWindow):
         scrolls to the rule list, reports opens its own screen. No item is a
         dead end and no link points at a screen that does not exist."""
         self.nav_dashboard.setChecked(page == "dashboard")
+        self.nav_day.setChecked(page == "day")
         self.nav_sessions.setChecked(page == "sessions")
         self.nav_reports.setChecked(page == "reports")
         self.nav_rules.setChecked(page == "rules")
         self.nav_settings.setChecked(page == "settings")
-        self.pages.setCurrentIndex(
-            {"reports": 1, "sessions": 2, "settings": 3}.get(page, 0)
-        )
+        if page == "day":
+            self.day_page.refresh()
+            self.pages.setCurrentWidget(self.day_page)
+        elif page == "sessions":
+            self.pages.setCurrentWidget(self.sessions)
+        elif page == "reports":
+            self.pages.setCurrentWidget(self.reports)
+        elif page == "settings":
+            self.pages.setCurrentWidget(self.settings_page)
+        else:
+            self.pages.setCurrentIndex(0)
         if page == "dashboard":
             self.scroll.verticalScrollBar().setValue(0)
         elif page == "sessions":
@@ -1244,6 +1262,7 @@ class MainWindow(QMainWindow):
         self.rules_title.setText(tr("mw.rules_title"))
         self.brand.setText(tr("mw.title"))
         self.nav_dashboard.setText(tr("nav.dashboard"))
+        self.nav_day.setText(tr("nav.day"))
         self.nav_sessions.setText(tr("nav.sessions"))
         self.nav_reports.setText(tr("nav.reports"))
         self.nav_rules.setText(tr("nav.rules"))

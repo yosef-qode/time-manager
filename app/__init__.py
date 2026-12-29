@@ -1,3 +1,3 @@
 """Time Manager desktop agent."""
 
-__version__ = "1.8.24"  # the questions after the sitting
+__version__ = "1.8.25"  # my day, and the questions a sitting asks
