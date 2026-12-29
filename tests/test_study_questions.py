@@ -80,6 +80,21 @@ def test_bad_entries_are_named_and_the_rest_are_kept() -> None:
     ]
 
 
+def test_the_bank_that_ships_with_the_build_is_valid() -> None:
+    """The file in assets/ is the app's bank; a broken one must fail here."""
+    from app.resources import study_questions_path
+
+    path = study_questions_path()
+    if not path.exists():
+        pytest.skip("the shipped bank is not in this tree")
+    parsed = parse_questions(path.read_text(encoding="utf-8"))
+    assert parsed.problems == []
+    assert parsed.count >= 300
+    assert {"فلسفة", "فقه", "منطق", "خطابة", "شبهات الحديث", "علوم القرآن"} <= {
+        q.subject for q in parsed.questions
+    }
+
+
 def test_a_group_without_a_subject_is_a_problem() -> None:
     parsed = parse_questions(_file([{"questions": [{"q": "سؤال"}]}]))
     assert not parsed.ok

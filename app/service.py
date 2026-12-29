@@ -95,6 +95,11 @@ from app.windows.watchdog import WatchdogResult, WatchdogScheduler
 
 log = logging.getLogger(__name__)
 
+#: The setting that records which question bank is stored: the digest of the
+#: shipped file it came from, or _QUESTIONS_BANK_OWN when he imported his own.
+_QUESTIONS_BANK_SETTING = "study_questions_bank"
+_QUESTIONS_BANK_OWN = "own"
+
 #: How far ahead a weekly schedule is materialised into dated sittings. Eight
 #: weeks: long enough that a holiday never leaves the plan empty, short enough
 #: that editing a rule does not rewrite a year of rows.
@@ -1176,8 +1181,14 @@ class AgentService:
         return StudyLibrary(Path(profile_dir()) / "study")
 
     # ---------------------------------------------------- study questions
-    def import_study_questions(self, text: str) -> "QuestionImport":
-        """Read a questions file and store it; answers already given stay put."""
+    def import_study_questions(
+        self, text: str, *, mark_own: bool = True,
+    ) -> "QuestionImport":
+        """Read a questions file and store it; answers already given stay put.
+
+        `mark_own` is what keeps a file he picked from being replaced by the
+        next build's bank; the build seeding itself passes False.
+        """
         from app.core.study.questions import parse_questions
 
         parsed = parse_questions(text)
@@ -1193,6 +1204,9 @@ class AgentService:
             })
         for subject, rows in by_subject.items():
             self.db.replace_study_questions(subject, rows)
+        if parsed.count and mark_own:
+            # His own file: the shipped bank must not replace it later.
+            self.db.set_setting(_QUESTIONS_BANK_SETTING, _QUESTIONS_BANK_OWN)
         return parsed
 
     def import_study_questions_file(self, path: str) -> "QuestionImport":
@@ -1201,29 +1215,44 @@ class AgentService:
         return self.import_study_questions(text)
 
     def ensure_study_questions(self) -> int:
-        """Seed the shipped question bank once, into a profile that has none.
+        """Keep the stored bank in step with the one this build ships.
 
-        Only when the table is empty: a profile that has questions is never
-        overwritten by the bundle, so editing or importing his own is final.
+        The shipped file is the source. A profile seeded by an older build
+        picks up a newer bank on the next start, and an answer stays with its
+        question, because a question whose text and range did not change keeps
+        its row. A bank he imported himself wins: that import marks the bank as
+        his own, and this never overwrites it.
         """
         if self.db is None:
             return 0
-        try:
-            if self.db.study_questions():
-                return 0
-        except Exception:  # noqa: BLE001 - a questions table is not worth a crash
-            log.warning("Could not read the stored questions.", exc_info=True)
-            return 0
+        from app.core.study.library import digest_of
         from app.resources import study_questions_path
 
         path = study_questions_path()
         if not path.exists():
             return 0
         try:
-            parsed = self.import_study_questions(path.read_text(encoding="utf-8"))
+            marker = str(self.db.get_setting(_QUESTIONS_BANK_SETTING, "") or "")
+        except Exception:  # noqa: BLE001 - a settings row is not worth a crash
+            marker = ""
+        if marker == _QUESTIONS_BANK_OWN:
+            return 0
+        try:
+            digest = digest_of(path)
+        except Exception:  # noqa: BLE001
+            log.warning("Could not read the shipped question bank.", exc_info=True)
+            return 0
+        if marker == digest:
+            return 0
+        try:
+            parsed = self.import_study_questions(
+                path.read_text(encoding="utf-8"), mark_own=False,
+            )
         except Exception:  # noqa: BLE001
             log.warning("Could not seed the study questions.", exc_info=True)
             return 0
+        if parsed.count:
+            self.db.set_setting(_QUESTIONS_BANK_SETTING, digest)
         return parsed.count
 
     def study_questions_for(self, session) -> list:
