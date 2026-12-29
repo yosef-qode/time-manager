@@ -1225,6 +1225,22 @@ class Database:
             )
             self.conn.commit()
 
+    def study_file_list(self) -> list[dict]:
+        """Every subject's stored document, in subject order."""
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT * FROM study_file_paths ORDER BY subject"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def study_subjects(self) -> list[str]:
+        """Every subject that has a sitting, book or not."""
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT DISTINCT subject FROM study_sessions ORDER BY subject"
+            ).fetchall()
+        return [str(row["subject"]) for row in rows]
+
     def study_file_info(self, subject: str) -> dict | None:
         """Everything stored about one subject's document, or None."""
         with self._lock:

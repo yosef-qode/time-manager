@@ -350,6 +350,22 @@ class SettingsPage(QWidget):
         study_form.addRow("", self.wipe_study_hint)
         self._form_column.addWidget(self.study_data_box)
 
+        # ------------------------------------------------------ study books
+        # What each subject opens, with the one button that changes it. The
+        # same choice sits in a sitting's editor, but a book belongs to the
+        # subject and not to the sitting, so it gets a home of its own instead
+        # of only living inside a dialog he has to open a sitting to reach.
+        self.books_box = QGroupBox()
+        books_form = _form(self.books_box)
+        self.books_holder = QWidget()
+        self.books_layout = QVBoxLayout(self.books_holder)
+        self.books_layout.setContentsMargins(0, 0, 0, 0)
+        self.books_layout.setSpacing(6)
+        books_form.addRow("", self.books_holder)
+        self.books_none = _hint("")
+        books_form.addRow("", self.books_none)
+        self._form_column.addWidget(self.books_box)
+
         # ---------------------------------------------------------- study sound
         self.sound_box = QGroupBox()
         sound_form = _form(self.sound_box)
@@ -578,6 +594,64 @@ class SettingsPage(QWidget):
             self.language_combo.blockSignals(False)
         self.retranslate_ui()
 
+    def _refresh_books(self) -> None:
+        """One row per subject: its document, and the button that changes it."""
+        while self.books_layout.count():
+            item = self.books_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        try:
+            rows = self.service.study_books()
+        except Exception:  # noqa: BLE001 - a settings screen must still open
+            log.warning("Could not list the subject books.", exc_info=True)
+            rows = []
+        self.books_none.setVisible(not rows)
+        for subject, name in rows:
+            row = QWidget()
+            line = QHBoxLayout(row)
+            line.setContentsMargins(0, 0, 0, 0)
+            line.setSpacing(6)
+            words = QWidget()
+            stack = QVBoxLayout(words)
+            stack.setContentsMargins(0, 0, 0, 0)
+            stack.setSpacing(0)
+            title = QLabel(subject)
+            title.setWordWrap(True)
+            stack.addWidget(title)
+            if name:
+                # The file gets its own line under the subject: on one line the
+                # Arabic name and the Latin extension fight over the dot.
+                # A right-to-left mark first: without it a Latin-only file
+                # name is laid out as an LTR paragraph and jumps to the wrong
+                # edge of the row.
+                detail = QLabel("\u200f" + name)
+                detail.setObjectName("CardSub")
+                detail.setWordWrap(True)
+                stack.addWidget(detail)
+            button = QPushButton(
+                tr("set.study_book_change") if name else tr("set.study_book_choose")
+            )
+            button.setObjectName("Ghost")
+            button.clicked.connect(
+                lambda _checked=False, s=subject: self._change_book(s)
+            )
+            line.addWidget(words, 1)
+            line.addWidget(button)
+            self.books_layout.addWidget(row)
+
+    def _change_book(self, subject: str) -> None:
+        """Ask for a new PDF for this subject; the copy replaces the old one."""
+        from app.ui.qt.session_editor import BookPicker
+
+        try:
+            chosen = BookPicker(self.service).choose(subject, self)
+        except Exception as exc:  # noqa: BLE001 - LibraryError is a sentence
+            QMessageBox.warning(self, tr("set.group_study_books"), str(exc))
+            return
+        if chosen:
+            self._refresh_books()
+
     def retranslate_ui(self) -> None:
         self.setWindowTitle(tr("set.title"))
         if hasattr(self, "page_title"):
@@ -674,6 +748,10 @@ class SettingsPage(QWidget):
         self.study_data_box.setTitle(tr("set.group_study_data"))
         self.wipe_study_button.setText(tr("set.wipe_study"))
         self.wipe_study_hint.setText(tr("set.wipe_study_hint"))
+
+        self.books_box.setTitle(tr("set.group_study_books"))
+        self.books_none.setText(tr("set.study_books_none"))
+        self._refresh_books()
 
         self.updates_box.setTitle(tr("set.group_updates"))
         self._check_label.setText(tr("set.update_check_label"))

@@ -1174,6 +1174,24 @@ class AgentService:
         """The private folder the study PDFs live in (inside the profile)."""
         return StudyLibrary(Path(profile_dir()) / "study")
 
+    def study_books(self) -> list[tuple[str, str]]:
+        """(subject, the file's name) for every subject that has a book.
+
+        Subjects with sittings but no book come back with an empty name, so
+        the settings list can offer a choice where there is nothing yet
+        instead of staying silent about a subject he already studies.
+        """
+        if self.db is None:
+            return []
+        found: dict[str, str] = {}
+        for info in self.db.study_file_list():
+            path = str(info.get("resolved_path") or "")
+            label = str(info.get("label") or "") or Path(path).name
+            found[str(info["subject"])] = label
+        for subject in self.db.study_subjects():
+            found.setdefault(subject, "")
+        return sorted(found.items())
+
     def set_study_file(self, subject: str, path: str, label: str = "") -> str:
         """Copy a chosen PDF into the library and remember it for the subject.
 
