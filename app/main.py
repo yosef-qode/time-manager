@@ -545,8 +545,36 @@ def cmd_shortcut_selftest() -> int:
             print(f"shortcut selftest FAILED: autostart points at {written!r}, "
                   f"not at {sys.executable!r}")
             return 1
-        print(f"shortcut selftest ok: wrote, rewrote and removed a {size}-byte .lnk, "
-              f"and the autostart entry names this exe")
+        # The desktop icon, the same way and in the same throwaway folder: a
+        # home directory that does not exist yet, so nothing lands on a real
+        # desktop. It has to be written at the stable name, rewritten to the
+        # running exe, and removed when the setting is off.
+        home = Path(tmp) / "home"
+        if not shortcuts.ensure_desktop(True, home=home):
+            print("shortcut selftest FAILED: the desktop shortcut was not written")
+            return 1
+        desktop = shortcuts.desktop_shortcut_path(home=home)
+        if not desktop.is_file():
+            print(f"shortcut selftest FAILED: no desktop shortcut at {desktop}")
+            return 1
+        desktop_size = desktop.stat().st_size
+        if desktop_size < 128:
+            print(f"shortcut selftest FAILED: {desktop} is {desktop_size} bytes, "
+                  "not a shell link")
+            return 1
+        if not shortcuts.ensure_desktop(True, home=home):
+            print("shortcut selftest FAILED: the desktop shortcut was not rewritten")
+            return 1
+        if not shortcuts.ensure_desktop(False, home=home):
+            print("shortcut selftest FAILED: the desktop shortcut could not be removed")
+            return 1
+        if desktop.exists():
+            print("shortcut selftest FAILED: the desktop shortcut was written but "
+                  "not removed")
+            return 1
+        print(f"shortcut selftest ok: wrote, rewrote and removed a {size}-byte .lnk "
+              f"and a {desktop_size}-byte desktop .lnk, and the autostart entry "
+              f"names this exe")
     return 0
 
 
