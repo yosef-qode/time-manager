@@ -98,6 +98,7 @@ $iconOutput | Write-Host
 if ($LASTEXITCODE -ne 0 -or ($iconOutput -join "`n") -match "skipped") {
     throw "The frozen build cannot read a real executable icon (see above)."
 }
+End-Phase "smoke checks" $phase
 Remove-Item "$env:TEMP\tm-smoke.db*" -ErrorAction SilentlyContinue
 
 # 5. Portable zip ----------------------------------------------------------------
