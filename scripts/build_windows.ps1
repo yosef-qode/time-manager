@@ -13,6 +13,19 @@ $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
 
 Write-Host "== Time Manager build ==" -ForegroundColor Cyan
+# Per-phase timing, printed at the end. A build is a wall-clock experience for
+# whoever is waiting on it, so the numbers that explain it belong in the log
+# rather than in somebody's stopwatch.
+$phaseTimings = [System.Collections.Generic.List[string]]::new()
+$totalWatch = [System.Diagnostics.Stopwatch]::StartNew()
+function Start-Phase([string]$name) {
+    Write-Host "== $name ==" -ForegroundColor Cyan
+    return [System.Diagnostics.Stopwatch]::StartNew()
+}
+function End-Phase([string]$name, $watch) {
+    $watch.Stop()
+    $script:phaseTimings.Add(("{0}: {1:n1}s" -f $name, $watch.Elapsed.TotalSeconds))
+}
 
 # 1. Fresh build venv ---------------------------------------------------------
 if (Test-Path ".build-venv") { Remove-Item -Recurse -Force ".build-venv" }
@@ -23,25 +36,35 @@ if ($LASTEXITCODE -ne 0) { py -3 -m venv .build-venv }
 .\.build-venv\Scripts\python -m pip install -r requirements-dev.txt -r requirements-build.txt
 
 # 2. Test-suite gate: never ship a red build ----------------------------------
-Write-Host "== Running the test suite ==" -ForegroundColor Cyan
+$phase = Start-Phase "Running the test suite"
 # `-ra --tb=short` is for this log, not for the developer: when the suite dies
 # on the build machine, the log is the only evidence, and a bare `-q` run that
 # is killed leaves no summary at all (that is how the 1.8.25 gate failed: 20
 # minutes of dots, then nothing). The exit code is printed for the same reason.
-.\.build-venv\Scripts\python -m pytest -q -ra --tb=short
+# Parallel workers: the suite is ~1200 tests in independent files, and the
+# build was spending twenty minutes of every release waiting for them one at a
+# time. `--dist loadfile` keeps each file whole in one worker, because a file's
+# tests share a module-level QApplication and a database.
+.\.build-venv\Scripts\python -m pytest -q -ra --tb=short -n auto --dist loadfile
 $testExit = $LASTEXITCODE
+End-Phase "tests" $phase
 if ($testExit -ne 0) {
     Write-Host "pytest exit code: $testExit" -ForegroundColor Red
     throw "Tests failed - aborting the build."
 }
 
 # 3. Bundle --------------------------------------------------------------------
-Write-Host "== PyInstaller ==" -ForegroundColor Cyan
-& ".\.build-venv\Scripts\python.exe" -m PyInstaller time-manager.spec --noconfirm --clean
-if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed." }
+$phase = Start-Phase "PyInstaller"
+& ".\.build-venv\Scripts\python.exe" -m PyInstaller time-manager.spec --noconfirm
+$buildExit = $LASTEXITCODE
+End-Phase "PyInstaller" $phase
+if ($buildExit -ne 0) { throw "PyInstaller failed." }
 
 # 4. Frozen smoke checks -------------------------------------------------------
-Write-Host "== Smoke checks on the frozen build ==" -ForegroundColor Cyan
+# Serial by necessity: these run the frozen exe itself, one after another, and
+# each one is a separate process against the same build. Nothing here can be
+# parallelised without running two copies of the app at once.
+$phase = Start-Phase "Smoke checks on the frozen build"
 $exe = ".\dist\TimeManager\TimeManager.exe"
 & $exe --version
 & $exe --show-extension-path
@@ -92,9 +115,13 @@ Compress-Archive -Path "dist\TimeManager\*" -DestinationPath $zip -Force
 
 # 6. Remove PyInstaller's scratch folder -------------------------------
 # Its half-wired exes ("Failed to load Python DLL" when run) have twice
-# been mistaken for the finished app on a real machine. The next build
-# recreates it from scratch anyway.
-Remove-Item -Recurse -Force "build\time-manager" -ErrorAction SilentlyContinue
+# been mistaken for the finished app on a real machine, so on a developer's
+# machine it goes as soon as the build is done. On CI it stays: the workflow
+# caches it, and PyInstaller's analysis of the stdlib and of PySide6 is the
+# slowest part of freezing. Nobody runs an exe out of a runner's build folder.
+if (-not $env:CI) {
+    Remove-Item -Recurse -Force "build\time-manager" -ErrorAction SilentlyContinue
+}
 
 Write-Host ""
 Write-Host "Build OK:" -ForegroundColor Green
@@ -103,3 +130,9 @@ Write-Host "  $zip"
 Write-Host '  (the build\ folder is PyInstaller scratch - never run exes from there)'
 Write-Host ""
 Write-Host "Next steps for users: docs\PACKAGING.md (install / update / extension)."
+
+$totalWatch.Stop()
+Write-Host ""
+Write-Host "== Build timings ==" -ForegroundColor Cyan
+foreach ($line in $phaseTimings) { Write-Host "  $line" }
+Write-Host ("  total: {0:n1}s" -f $totalWatch.Elapsed.TotalSeconds)

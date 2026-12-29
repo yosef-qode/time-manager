@@ -12,4 +12,8 @@
 # that cries wolf gets ignored. Widen it here once the backlog is cleared.
 -r requirements.txt
 pytest>=8.0
+# Parallel workers for the suite: the Windows build spends most of its time in
+# pytest, and the files do not share state, so `-n auto --dist loadfile` splits
+# them across cores with each file kept whole in one worker.
+pytest-xdist>=3.6
 ruff==0.17.8
