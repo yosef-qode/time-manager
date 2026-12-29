@@ -314,6 +314,22 @@ class SettingsPage(QWidget):
         self.desktop_shortcut.toggled.connect(self._save_desktop_shortcut)
         general_form.addRow("", self.desktop_shortcut)
 
+        # Where the profile actually is. Shown, not just logged: the one
+        # question a "it forgot my settings" report has to answer is which
+        # folder the app opened, and now he can read it off this screen.
+        try:
+            from app.config.settings import profile_dir
+
+            self.profile_label = QLabel(str(profile_dir()))
+        except Exception:  # noqa: BLE001 - a path must not break the dialog
+            self.profile_label = QLabel("")
+        self.profile_label.setObjectName("Hint")
+        self.profile_label.setWordWrap(True)
+        self.profile_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        general_form.addRow(self.profile_label)
+
         self.font_combo = ComboBox()
         self._font_keys: list[str] = []
         for key, label in fonts_available():

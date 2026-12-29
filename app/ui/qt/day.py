@@ -30,6 +30,9 @@ from PySide6.QtWidgets import (
 )
 
 from app.core.tracking.daylog import KIND_APP, KIND_GAME, KIND_SITE, summarise
+from app.core.tracking.history import (
+    DayTotal, KINDS, summarise_week, summarise_year, week_start,
+)
 from app.i18n import tr
 from app.ui.qt import theme as theme_module
 from app.ui.viewmodel import format_duration
@@ -183,13 +186,106 @@ class _KindCard(QFrame):
             self.rows.addWidget(line)
 
 
+class _TotalRow(QWidget):
+    """One line of a longer view: a name, a bar, and how long it was."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(3)
+        words = QHBoxLayout()
+        words.setContentsMargins(0, 0, 0, 0)
+        words.setSpacing(8)
+        self.name = QLabel("")
+        self.name.setObjectName("CardSub")
+        self.value = QLabel("")
+        self.value.setObjectName("CardSub")
+        self.value.setWordWrap(False)
+        self.value.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        words.addWidget(self.name, 1)
+        words.addWidget(self.value, 0)
+        outer.addLayout(words)
+        self.track = QFrame()
+        self.track.setFixedHeight(5)
+        self.track.setStyleSheet("border-radius: 2px;")
+        outer.addWidget(self.track)
+
+    def set_row(self, name: str, seconds: int, share: float) -> None:
+        from app.ui.qt import theme as theme_module
+
+        tokens = theme_module.active()
+        self.name.setText(name)
+        self.value.setText(format_duration(seconds) if seconds else "")
+        self.value.setFixedWidth(
+            max(28, self.value.fontMetrics().horizontalAdvance(self.value.text()) + 10)
+        )
+        width = max(0.02, min(1.0, share))
+        self.track.setStyleSheet(
+            "border-radius: 2px; background: qlineargradient("
+            f"x1:0, y1:0, x2:1, y2:0, stop:0 {tokens.accent}, "
+            f"stop:{width:.3f} {tokens.accent}, "
+            f"stop:{width:.3f} {tokens.surface_alt}, stop:1 {tokens.surface_alt});"
+        )
+
+
+class _DayColumn(QFrame):
+    """One day of a week: its name, its total, and its three kinds."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setObjectName("Card")
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(8, 8, 8, 8)
+        outer.setSpacing(4)
+        self.heading = QLabel("")
+        self.heading.setObjectName("CardSub")
+        outer.addWidget(self.heading)
+        self.total = QLabel("")
+        self.total.setObjectName("CardTitle")
+        outer.addWidget(self.total)
+        outer.addStretch(1)
+        self.bars: dict[str, QFrame] = {}
+        for kind in KINDS:
+            bar = QFrame()
+            bar.setFixedHeight(5)
+            bar.setStyleSheet("border-radius: 2px;")
+            self.bars[kind] = bar
+            outer.addWidget(bar)
+
+    def set_day(self, heading: str, day: DayTotal, longest: int) -> None:
+        from app.ui.qt import theme as theme_module
+
+        tokens = theme_module.active()
+        colours = {KIND_APP: tokens.accent, KIND_GAME: tokens.danger,
+                   KIND_SITE: tokens.info}
+        self.heading.setText(heading)
+        self.total.setText(format_duration(day.total_seconds) if day.total_seconds else "")
+        for kind, bar in self.bars.items():
+            seconds = day.totals.get(kind, 0)
+            share = (seconds / longest) if longest else 0.0
+            colour = colours.get(kind, tokens.text_dim)
+            bar.setStyleSheet(
+                "border-radius: 2px; background: "
+                + (f"qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {colour}, "
+                   f"stop:{max(0.02, share):.3f} {colour}, "
+                   f"stop:{max(0.02, share):.3f} {tokens.surface_alt}, "
+                   f"stop:1 {tokens.surface_alt})" if seconds else tokens.surface_alt)
+                + ";"
+            )
+
+
 class DayPage(QWidget):
-    """One day, one screen: the three totals and the day's own timeline."""
+    """One day, one week or one year: the same question at three widths."""
+
+    #: The three ranges, in the order the switch shows them.
+    RANGES = ("day", "week", "year")
 
     def __init__(self, service, parent=None) -> None:
         super().__init__(parent)
         self._service = service
         self._day = date.today()
+        self._range = "day"
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 18, 20, 18)
@@ -200,6 +296,20 @@ class DayPage(QWidget):
         self.title = QLabel(tr("day.title"))
         self.title.setObjectName("CardTitle")
         header.addWidget(self.title)
+
+        # The range switch: one screen, three widths, so there is one place to
+        # look for "what did I do".
+        self.range_buttons: dict[str, QPushButton] = {}
+        for name in self.RANGES:
+            button = QPushButton(tr(f"day.range_{name}"))
+            button.setObjectName("Ghost")
+            button.setCheckable(True)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda _=False, key=name: self.set_range(key))
+            self.range_buttons[name] = button
+            header.addWidget(button)
+        self.range_buttons["day"].setChecked(True)
+
         self.when = QLabel("")
         self.when.setObjectName("CardSub")
         header.addWidget(self.when)
@@ -225,6 +335,12 @@ class DayPage(QWidget):
         self.subtitle.setWordWrap(True)
         root.addWidget(self.subtitle)
 
+        # ------------------------------------------------------------ the day
+        self.day_box = QWidget()
+        day_layout = QVBoxLayout(self.day_box)
+        day_layout.setContentsMargins(0, 0, 0, 0)
+        day_layout.setSpacing(10)
+
         cards = QHBoxLayout()
         cards.setSpacing(10)
         self.cards = {}
@@ -232,29 +348,93 @@ class DayPage(QWidget):
             card = _KindCard(tr(_KIND_KEYS[kind]))
             self.cards[kind] = card
             cards.addWidget(card, 1)
-        root.addLayout(cards)
+        day_layout.addLayout(cards)
 
         self.timeline_title = QLabel(tr("day.timeline"))
         self.timeline_title.setObjectName("SectionTitle")
-        root.addWidget(self.timeline_title)
+        day_layout.addWidget(self.timeline_title)
         self.timeline = _Timeline()
-        root.addWidget(self.timeline)
+        day_layout.addWidget(self.timeline)
         self.gap_note = QLabel(tr("day.gap_note"))
         self.gap_note.setObjectName("Hint")
         self.gap_note.setWordWrap(True)
-        root.addWidget(self.gap_note)
+        day_layout.addWidget(self.gap_note)
 
         self.empty = QLabel(tr("day.empty"))
         self.empty.setObjectName("Hint")
-        root.addWidget(self.empty)
+        day_layout.addWidget(self.empty)
+        root.addWidget(self.day_box)
+
+        # ----------------------------------------------------------- the week
+        self.week_box = QWidget()
+        week_layout = QVBoxLayout(self.week_box)
+        week_layout.setContentsMargins(0, 0, 0, 0)
+        week_layout.setSpacing(10)
+        columns = QHBoxLayout()
+        columns.setSpacing(8)
+        self.week_columns: list[_DayColumn] = []
+        for _index in range(7):
+            column = _DayColumn()
+            self.week_columns.append(column)
+            columns.addWidget(column, 1)
+        week_layout.addLayout(columns)
+        self.week_totals = {}
+        totals_box = QHBoxLayout()
+        totals_box.setSpacing(10)
+        for kind in KINDS:
+            label = QLabel("")
+            label.setObjectName("CardSub")
+            self.week_totals[kind] = label
+            totals_box.addWidget(label, 1)
+        week_layout.addLayout(totals_box)
+        self.week_note = QLabel("")
+        self.week_note.setObjectName("SectionTitle")
+        week_layout.addWidget(self.week_note)
+        self.week_box.setVisible(False)
+        root.addWidget(self.week_box)
+
+        # ----------------------------------------------------------- the year
+        self.year_box = QWidget()
+        year_layout = QVBoxLayout(self.year_box)
+        year_layout.setContentsMargins(0, 0, 0, 0)
+        year_layout.setSpacing(6)
+        self.month_rows: list[_TotalRow] = []
+        for _index in range(12):
+            row = _TotalRow()
+            self.month_rows.append(row)
+            year_layout.addWidget(row)
+        self.year_note = QLabel("")
+        self.year_note.setObjectName("SectionTitle")
+        year_layout.addWidget(self.year_note)
+        self.year_box.setVisible(False)
+        root.addWidget(self.year_box)
+
         root.addStretch(1)
         self.refresh()
 
     # ------------------------------------------------------------------ data
-    def _shift(self, days: int) -> None:
-        self._day = self._day + timedelta(days=days)
-        if self._day > date.today():
-            self._day = date.today()
+    def set_range(self, name: str) -> None:
+        if name not in self.RANGES:
+            return
+        self._range = name
+        for key, button in self.range_buttons.items():
+            button.setChecked(key == name)
+        self.refresh()
+
+    def _shift(self, step: int) -> None:
+        """One day, one week or one year back or forward, never past today."""
+        today = date.today()
+        if self._range == "day":
+            self._day = self._day + timedelta(days=step)
+        elif self._range == "week":
+            self._day = week_start(self._day) + timedelta(days=7 * step)
+        else:
+            try:
+                self._day = self._day.replace(year=self._day.year + step)
+            except ValueError:      # 29 February in a year without one
+                self._day = self._day.replace(year=self._day.year + step, day=28)
+        if self._day > today:
+            self._day = today
         self.refresh()
 
     def _rows(self) -> list[dict]:
@@ -267,10 +447,31 @@ class DayPage(QWidget):
             log.warning("Could not read the day log.", exc_info=True)
             return []
 
+    def _range_rows(self, first: str, last: str) -> list[dict]:
+        db = getattr(self._service, "db", None)
+        if db is None:
+            return []
+        try:
+            return db.activity_totals(first, last)
+        except Exception:  # noqa: BLE001 - a screen must still open
+            log.warning("Could not read the activity totals.", exc_info=True)
+            return []
+
     def refresh(self) -> None:
+        today = date.today()
+        if self._range == "day":
+            self._refresh_day(today)
+        elif self._range == "week":
+            self._refresh_week(today)
+        else:
+            self._refresh_year(today)
+
+    def _refresh_day(self, today: date) -> None:
+        self.day_box.setVisible(True)
+        self.week_box.setVisible(False)
+        self.year_box.setVisible(False)
         rows = self._rows()
         summary = summarise(rows)
-        today = date.today()
         if self._day == today:
             self.when.setText(tr("day.today"))
         else:
@@ -282,6 +483,60 @@ class DayPage(QWidget):
             items = summary.totals.get(kind, [])
             total = sum(seconds for _, seconds in items)
             card.set_rows(tr(_KIND_KEYS[kind]), total, items)
+
+    def _refresh_week(self, today: date) -> None:
+        self.day_box.setVisible(False)
+        self.week_box.setVisible(True)
+        self.year_box.setVisible(False)
+        start = week_start(self._day)
+        rows = self._range_rows(start.isoformat(),
+                                (start + timedelta(days=6)).isoformat())
+        week = summarise_week(rows, start=start)
+        longest = max((day.total_seconds for day in week.days), default=0)
+        names = [tr(f"day.weekday_{index}") for index in range(7)]
+        for column, name, day_total in zip(self.week_columns, names, week.days):
+            column.set_day(name, day_total, longest)
+        for kind, label in self.week_totals.items():
+            seconds = week.totals.get(kind, 0)
+            label.setText(f"{tr(_KIND_KEYS[kind])}: {format_duration(seconds)}"
+                          if seconds else tr(_KIND_KEYS[kind]))
+        self.when.setText(f"{start.isoformat()} — {(start + timedelta(days=6)).isoformat()}")
+        self.next_button.setEnabled(start + timedelta(days=7) <= today)
+        if week.busiest_day:
+            weekday = date.fromisoformat(week.busiest_day)
+            self.week_note.setText(
+                tr("day.week_busiest",
+                   day=tr(f"day.weekday_{(weekday.weekday() + 1) % 7}"),
+                   duration=format_duration(week.busiest_seconds))
+            )
+        else:
+            self.week_note.setText(tr("day.week_empty"))
+
+    def _refresh_year(self, today: date) -> None:
+        self.day_box.setVisible(False)
+        self.week_box.setVisible(False)
+        self.year_box.setVisible(True)
+        year = self._day.year
+        rows = self._range_rows(f"{year}-01-01", f"{year}-12-31")
+        summary = summarise_year(rows, year=year)
+        self.when.setText(str(year))
+        self.next_button.setEnabled(year < today.year)
+        by_month = {month.month: month for month in summary.months}
+        longest = max((month.total_seconds for month in summary.months), default=0)
+        for index, row in enumerate(self.month_rows):
+            number = index + 1
+            month = by_month.get(f"{year}-{number:02d}")
+            seconds = month.total_seconds if month else 0
+            row.set_row(tr(f"day.month_{number}"), seconds,
+                        (seconds / longest) if longest else 0.0)
+        if summary.days_recorded:
+            self.year_note.setText(
+                tr("day.year_note",
+                   days=summary.days_recorded,
+                   average=format_duration(summary.average_per_day))
+            )
+        else:
+            self.year_note.setText(tr("day.year_empty"))
 
     # ----------------------------------------------------------------- clear
     def _clear(self) -> None:

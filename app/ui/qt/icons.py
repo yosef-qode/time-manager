@@ -66,6 +66,15 @@ def nav_pixmap(kind: str, color: str, size: int = 18) -> QPixmap:
                                 s * 0.06, s * 0.06)
         painter.drawRoundedRect(QRectF(s * 0.58, s * 0.36, s * 0.26, s * 0.28),
                                 s * 0.06, s * 0.06)
+    elif kind == "stats":               # three bars, shortest first
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QBrush(ink))
+        for index, height in enumerate((0.30, 0.52, 0.74)):
+            painter.drawRoundedRect(
+                QRectF(s * (0.18 + index * 0.24), s * (0.86 - height),
+                       s * 0.16, s * height),
+                s * 0.04, s * 0.04,
+            )
     elif kind == "sessions":            # a clock face
         radius = s * 0.34
         painter.drawEllipse(QRectF(s / 2 - radius, s / 2 - radius,

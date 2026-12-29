@@ -297,3 +297,65 @@ def test_machine_ignores_a_missing_session(db):
     tick = runner.tick(snapshot((10, "discord.exe")))
     assert tick.phase is SessionPhase.IDLE
     assert tick.to_close == ()
+
+
+# ------------------------------------------------------- his own pause button
+def test_a_pause_he_asked_for_freezes_the_sitting(db):
+    """The reader's pause button: time stops, and it does not creep on."""
+    db.add_study_session(session())
+    clock = FakeClock(datetime(2026, 12, 21, 16, 0))
+    runner = machine(db, clock)
+    runner.tick(snapshot())
+    runner.start_session()
+    clock.advance(60)
+    tick = runner.tick(snapshot())
+    assert tick.phase is SessionPhase.ACTIVE
+    before = tick.active.remaining_seconds
+
+    assert runner.pause_manually() is True
+    clock.advance(120)                       # two minutes of his own time
+    paused = runner.tick(snapshot())
+    assert paused.phase is SessionPhase.PAUSED
+    assert paused.active.paused_manual is True
+    assert paused.active.remaining_seconds == before   # nothing spent
+
+    assert runner.resume_manually() is True
+    clock.advance(30)
+    resumed = runner.tick(snapshot())
+    assert resumed.phase is SessionPhase.ACTIVE
+    assert resumed.active.remaining_seconds == before - 30
+    assert resumed.active.paused_manual is False
+
+
+def test_a_pause_he_asked_for_does_not_end_by_itself(db):
+    """He is right there, at the machine, and it still stays paused."""
+    db.add_study_session(session())
+    clock = FakeClock(datetime(2026, 12, 21, 16, 0))
+    runner = machine(db, clock)
+    runner.tick(snapshot())
+    runner.start_session()
+    clock.advance(60)
+    runner.tick(snapshot())
+    runner.pause_manually()
+    for _ in range(3):
+        clock.advance(60)
+        tick = runner.tick(snapshot())     # present, active, and still paused
+        assert tick.phase is SessionPhase.PAUSED
+    assert runner.resume_manually() is True
+
+
+def test_a_finished_sitting_writes_its_day_for_the_stats(db):
+    """The stats read this row, not the sittings table."""
+    db.add_study_session(session())
+    clock = FakeClock(datetime(2026, 12, 21, 16, 0))
+    runner = machine(db, clock)
+    runner.tick(snapshot())
+    runner.start_session()
+    runner.tick(snapshot())
+    clock.advance(3600)                      # the sitting is over
+    tick = runner.tick(snapshot((10, "discord.exe")))
+    assert tick.ended_now is True
+    days = db.study_days()
+    # The row exists for the day and the subject: how many seconds it counted
+    # is the sitting's own business, and a sitting he sat through is not zero.
+    assert "2026-12-21" in days and "منطق" in days["2026-12-21"]

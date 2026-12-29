@@ -42,11 +42,13 @@ from PySide6.QtWidgets import (
     QPushButton,
     QMainWindow,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
 from app.core.study.progress import opening_page
+from app.core.study.questions import page_range_from_text
 from app.i18n import tr
 from app.ui.qt.pdf_reader_geometry import (
     map_content_to_page,
@@ -118,6 +120,9 @@ class StudyPdfWindow(QMainWindow):
     """A reader that remembers the page and reports focus, not content."""
 
     closed = Signal()
+    #: True when he pressed pause, False when he pressed resume. The window
+    #: that owns the sitting listens and asks the agent to freeze or unfreeze.
+    pause_toggled = Signal(bool)
 
     def __init__(self, session, path: str, db, *, probe=None, parent=None) -> None:
         super().__init__(parent, Qt.WindowType.Window)
@@ -207,6 +212,17 @@ class StudyPdfWindow(QMainWindow):
         root = QVBoxLayout(central)
         root.setContentsMargins(10, 8, 10, 8)
         root.setSpacing(6)
+
+        # What the sitting requires, at the top of the reader: the subject, the
+        # sitting's own name, the pages it covers, where he is in them, and the
+        # study time left. Read from the sitting the agent handed over, so the
+        # reader and the question set can never disagree about the pages.
+        self._remaining_seconds = 0
+        self._paused = False
+        self._break_remaining: int | None = None
+        self._opened_fullscreen = False
+        self._strip = self._build_strip()
+        root.addWidget(self._strip)
 
         status_row = QHBoxLayout()
         status_row.setContentsMargins(0, 0, 0, 0)
@@ -914,7 +930,163 @@ class StudyPdfWindow(QMainWindow):
             tr("study.reader.browser_on") if connected else ""
         )
 
+    # ------------------------------------------------------------- the strip
+    def _build_strip(self) -> QWidget:
+        """The one line that says what this sitting still owes him."""
+        strip = QWidget()
+        strip.setObjectName("ReaderStrip")
+        row = QHBoxLayout(strip)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
+
+        self.strip_subject = QLabel(self.session.subject)
+        self.strip_subject.setObjectName("CardTitle")
+        row.addWidget(self.strip_subject, 0)
+
+        self.strip_name = QLabel(self.session.name)
+        self.strip_name.setObjectName("CardSub")
+        # Elided rather than wrapped: a long plan name must not push the pages
+        # and the clock off the edge, and the full text stays on hover.
+        self.strip_name.setSizePolicy(QSizePolicy.Policy.Ignored,
+                                      QSizePolicy.Policy.Preferred)
+        self.strip_name.setToolTip(self.session.name)
+        row.addWidget(self.strip_name, 1)
+
+        self.strip_pages = QLabel("")
+        self.strip_pages.setObjectName("Chip")
+        row.addWidget(self.strip_pages, 0)
+
+        self.strip_position = QLabel("")
+        self.strip_position.setObjectName("CardSub")
+        row.addWidget(self.strip_position, 0)
+
+        self.goto_button = QPushButton(tr("study.reader.goto_pages"))
+        self.goto_button.setObjectName("Ghost")
+        self.goto_button.clicked.connect(self._goto_first_required)
+        self.goto_button.setVisible(False)
+        row.addWidget(self.goto_button, 0)
+
+        self.remaining_label = QLabel("")
+        self.remaining_label.setObjectName("CardTitle")
+        row.addWidget(self.remaining_label, 0)
+
+        self.pause_button = QPushButton(tr("study.reader.pause"))
+        self.pause_button.setObjectName("Ghost")
+        self.pause_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pause_button.clicked.connect(self._toggle_pause)
+        row.addWidget(self.pause_button, 0)
+
+        self.fullscreen_button = QPushButton(tr("study.reader.windowed"))
+        self.fullscreen_button.setObjectName("Ghost")
+        self.fullscreen_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.fullscreen_button.clicked.connect(self._toggle_fullscreen)
+        row.addWidget(self.fullscreen_button, 0)
+
+        self._required_pages = page_range_from_text(self.session.name)
+        if self._required_pages:
+            low, high = self._required_pages
+            self.strip_pages.setText(tr("study.reader.pages", first=low, last=high))
+        else:
+            # No range in the name: no chip, and no invented numbers.
+            self.strip_pages.setVisible(False)
+        self._refresh_remaining()
+        return strip
+
+    def _toggle_pause(self) -> None:
+        self.pause_toggled.emit(not self._paused)
+
+    def set_paused(self, paused: bool) -> None:
+        """Freeze the countdown and say so, on the window and in the button."""
+        self._paused = bool(paused)
+        self.pause_button.setText(
+            tr("study.reader.resume") if self._paused else tr("study.reader.pause")
+        )
+        from app.ui.qt import theme as theme_module
+
+        tokens = theme_module.active()
+        self.pause_button.setStyleSheet(
+            f"border: 1px solid {tokens.warn}; color: {tokens.warn};" if self._paused else ""
+        )
+        central = self.centralWidget()
+        if central is not None:
+            central.setStyleSheet(
+                f"QWidget#ReaderRoot {{ border: 2px solid {tokens.warn}; }}"
+                if self._paused else ""
+            )
+        self._refresh_remaining()
+
+    def set_break(self, remaining_seconds: int | None) -> None:
+        """The break he is on, or None when he is studying."""
+        self._break_remaining = remaining_seconds
+        self._refresh_remaining()
+
+    def _refresh_remaining(self) -> None:
+        if self._paused:
+            text = tr("study.reader.paused",
+                      duration=format_duration(self._remaining_seconds))
+        elif self._break_remaining is not None:
+            text = tr("study.reader.on_break",
+                      duration=format_duration(self._break_remaining))
+        else:
+            text = tr("study.left", duration=format_duration(self._remaining_seconds))
+        self.remaining_label.setText(text)
+
+    def _update_position(self, page: int) -> None:
+        """Where he is against the pages this sitting requires."""
+        number = int(page) + 1
+        if not self._required_pages:
+            self.strip_position.setText(tr("study.reader.page_only", page=number))
+            self.goto_button.setVisible(False)
+            return
+        low, high = self._required_pages
+        if number < low:
+            self.strip_position.setText(tr("study.reader.page_before", page=number))
+            self.goto_button.setVisible(True)
+        elif number > high:
+            self.strip_position.setText(tr("study.reader.page_after", page=number))
+            self.goto_button.setVisible(True)
+        else:
+            self.strip_position.setText(tr("study.reader.page_inside", page=number))
+            self.goto_button.setVisible(False)
+
+    def _goto_first_required(self) -> None:
+        if self._required_pages:
+            self._jump(self._required_pages[0] - 1)
+
+    # ------------------------------------------------------------ fullscreen
+    def _toggle_fullscreen(self) -> None:
+        if self.isFullScreen():
+            self.showNormal()
+        else:
+            self.showFullScreen()
+        self.fullscreen_button.setText(
+            tr("study.reader.windowed") if self.isFullScreen()
+            else tr("study.reader.fullscreen")
+        )
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        if not self._opened_fullscreen:
+            self._opened_fullscreen = True
+            # Fullscreen by default: a sitting is a sitting, and the reader is
+            # the only thing that should be on the screen. Escape, F11 and the
+            # button all leave it, so he is never trapped in it.
+            self.showFullScreen()
+            self.fullscreen_button.setText(tr("study.reader.windowed"))
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if event.key() == Qt.Key.Key_Escape and self.isFullScreen():
+            self.showNormal()
+            self.fullscreen_button.setText(tr("study.reader.fullscreen"))
+            return
+        if event.key() == Qt.Key.Key_F11:
+            self._toggle_fullscreen()
+            return
+        super().keyPressEvent(event)
+
     def set_remaining(self, remaining_seconds: int) -> None:
+        self._remaining_seconds = max(0, int(remaining_seconds))
+        self._refresh_remaining()
         self.status_label.setText(
             f"{tr('study.left', duration=format_duration(remaining_seconds))} · "
             f"{tr('study.col_subject')}: {self.session.subject}"

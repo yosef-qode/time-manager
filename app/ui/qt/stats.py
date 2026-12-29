@@ -1,0 +1,260 @@
+"""The stats screen: what the recorded days say, and nothing they do not.
+
+Every number here comes from two tables: the activity log (in detail for the
+last thirty days, folded into per-day totals behind that) and the per-day study
+totals written when a sitting completes. Nothing is computed from the sittings
+table, so deleting a sitting does not rewrite a month of history, and nothing
+is awarded: no badges, no streaks to keep alive, no score.
+
+The screen says its own limits in one line, because a stats page that hides
+them is the one thing it must not do: a day the app was not running is a gap,
+not a zero, and the averages are per recorded day.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import date
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QScrollArea,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app.core.tracking.daylog import KIND_APP, KIND_GAME, KIND_SITE
+from app.core.tracking.history import build_stats
+from app.i18n import tr
+from app.ui.viewmodel import format_duration
+
+log = logging.getLogger(__name__)
+
+__all__ = ["StatsPage"]
+
+_KIND_KEYS = {KIND_APP: "day.apps", KIND_GAME: "day.games", KIND_SITE: "day.sites"}
+
+
+class _Fact(QFrame):
+    """One measured thing: what it is, what it says, and the detail under it."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setObjectName("Card")
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(12, 10, 12, 10)
+        outer.setSpacing(4)
+        self.heading = QLabel("")
+        self.heading.setObjectName("CardSub")
+        outer.addWidget(self.heading)
+        self.value = QLabel("")
+        self.value.setObjectName("CardTitle")
+        self.value.setWordWrap(True)
+        outer.addWidget(self.value)
+        self.note = QLabel("")
+        self.note.setObjectName("Hint")
+        self.note.setWordWrap(True)
+        outer.addWidget(self.note)
+
+    def set_fact(self, heading: str, value: str, note: str = "") -> None:
+        self.heading.setText(heading)
+        self.value.setText(value)
+        self.note.setText(note)
+        self.note.setVisible(bool(note))
+
+
+class StatsPage(QWidget):
+    """Where the whole record is read at once."""
+
+    def __init__(self, service, parent=None) -> None:
+        super().__init__(parent)
+        self._service = service
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(20, 18, 20, 18)
+        outer.setSpacing(10)
+
+        title = QLabel(tr("stats.title"))
+        title.setObjectName("CardTitle")
+        outer.addWidget(title)
+        caveat = QLabel(tr("stats.caveat"))
+        caveat.setObjectName("Hint")
+        caveat.setWordWrap(True)
+        outer.addWidget(caveat)
+
+        # The page grows with the window instead of scrolling inside a card:
+        # the grid reflows, and a short window scrolls as a whole.
+        body = QWidget()
+        self._body = QVBoxLayout(body)
+        self._body.setContentsMargins(0, 0, 0, 0)
+        self._body.setSpacing(10)
+
+        self.facts: dict[str, _Fact] = {}
+        grid = QGridLayout()
+        grid.setSpacing(10)
+        order = [
+            "longest_day", "top_app", "top_site",
+            "average", "days_recorded", "best_weekday",
+            "streak_current", "streak_longest", "week_compare",
+        ]
+        for index, key in enumerate(order):
+            fact = _Fact()
+            fact.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+            self.facts[key] = fact
+            grid.addWidget(fact, index // 3, index % 3)
+        self._body.addLayout(grid)
+
+        self.subjects_title = QLabel(tr("stats.subjects"))
+        self.subjects_title.setObjectName("SectionTitle")
+        self._body.addWidget(self.subjects_title)
+        self.subjects_box = QVBoxLayout()
+        self.subjects_box.setSpacing(6)
+        self._body.addLayout(self.subjects_box)
+        self.study_note = QLabel(tr("stats.study_note"))
+        self.study_note.setObjectName("Hint")
+        self.study_note.setWordWrap(True)
+        self._body.addWidget(self.study_note)
+
+        self.empty = QLabel(tr("stats.empty"))
+        self.empty.setObjectName("Hint")
+        self._body.addWidget(self.empty)
+        self._body.addStretch(1)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(body)
+        outer.addWidget(scroll, 1)
+
+        self.refresh()
+
+    # ------------------------------------------------------------------ data
+    def _activity_rows(self) -> list[dict]:
+        db = getattr(self._service, "db", None)
+        if db is None:
+            return []
+        try:
+            first, last = db.activity_year_bounds()
+            if not first or not last:
+                return []
+            return db.activity_totals(first, last)
+        except Exception:  # noqa: BLE001 - a screen must still open
+            log.warning("Could not read the activity history.", exc_info=True)
+            return []
+
+    def _study_days(self) -> dict[str, dict[str, int]]:
+        db = getattr(self._service, "db", None)
+        if db is None:
+            return {}
+        try:
+            return db.study_days()
+        except Exception:  # noqa: BLE001
+            log.warning("Could not read the study days.", exc_info=True)
+            return {}
+
+    def refresh(self) -> None:
+        stats = build_stats(
+            activity_rows=self._activity_rows(),
+            study_days=self._study_days(),
+            today=date.today(),
+        )
+        none = tr("stats.none")
+
+        longest = stats.longest_day
+        self.facts["longest_day"].set_fact(
+            tr("stats.longest_day"),
+            format_duration(longest[1]) if longest else none,
+            longest[0] if longest else "",
+        )
+        self.facts["top_app"].set_fact(
+            tr("stats.top_app"),
+            stats.top_app[0] if stats.top_app else none,
+            format_duration(stats.top_app[1]) if stats.top_app else "",
+        )
+        self.facts["top_site"].set_fact(
+            tr("stats.top_site"),
+            stats.top_site[0] if stats.top_site else none,
+            format_duration(stats.top_site[1]) if stats.top_site else "",
+        )
+        self.facts["average"].set_fact(
+            tr("stats.average"),
+            format_duration(stats.average_per_day) if stats.average_per_day else none,
+        )
+        self.facts["days_recorded"].set_fact(
+            tr("stats.days_recorded"), str(stats.days_recorded)
+        )
+        self.facts["best_weekday"].set_fact(
+            tr("stats.best_weekday"),
+            tr(f"day.weekday_{stats.best_weekday[0]}") if stats.best_weekday else none,
+            format_duration(stats.best_weekday[1]) if stats.best_weekday else "",
+        )
+        self.facts["streak_current"].set_fact(
+            tr("stats.streak_current"),
+            tr("stats.streak_value", days=stats.current_streak)
+            if stats.current_streak else none,
+            stats.current_streak_start or "",
+        )
+        self.facts["streak_longest"].set_fact(
+            tr("stats.streak_longest"),
+            tr("stats.streak_value", days=stats.longest_streak)
+            if stats.longest_streak else none,
+            " — ".join(stats.longest_streak_range) if stats.longest_streak_range else "",
+        )
+        this_week, last_week = stats.this_week_seconds, stats.last_week_seconds
+        difference = this_week - last_week
+        if difference > 0:
+            direction = tr("stats.week_up", difference=format_duration(difference))
+        elif difference < 0:
+            direction = tr("stats.week_down", difference=format_duration(-difference))
+        else:
+            direction = tr("stats.week_same")
+        self.facts["week_compare"].set_fact(
+            tr("stats.week_compare"),
+            tr("stats.week_compare_value",
+               this_week=format_duration(this_week),
+               last_week=format_duration(last_week)),
+            direction,
+        )
+
+        while self.subjects_box.count():
+            item = self.subjects_box.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        longest_subject = max((seconds for _, seconds in stats.subjects), default=0)
+        for subject, seconds in stats.subjects:
+            line = QWidget()
+            row = QVBoxLayout(line)
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(2)
+            words = QHBoxLayout()
+            words.setContentsMargins(0, 0, 0, 0)
+            name = QLabel(subject)
+            value = QLabel(format_duration(seconds))
+            value.setObjectName("CardSub")
+            value.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+            words.addWidget(name, 1)
+            words.addWidget(value, 0)
+            row.addLayout(words)
+            from app.ui.qt import theme as theme_module
+
+            tokens = theme_module.active()
+            share = max(0.02, seconds / longest_subject) if longest_subject else 0.02
+            bar = QFrame()
+            bar.setFixedHeight(5)
+            bar.setStyleSheet(
+                "border-radius: 2px; background: qlineargradient("
+                f"x1:0, y1:0, x2:1, y2:0, stop:0 {tokens.accent}, "
+                f"stop:{share:.3f} {tokens.accent}, "
+                f"stop:{share:.3f} {tokens.surface_alt}, stop:1 {tokens.surface_alt});"
+            )
+            row.addWidget(bar)
+            self.subjects_box.addWidget(line)
+        self.subjects_title.setVisible(bool(stats.subjects))
+        self.study_note.setVisible(bool(stats.subjects))
+        self.empty.setVisible(not stats.days_recorded and not stats.subjects)

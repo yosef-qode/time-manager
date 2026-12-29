@@ -132,12 +132,14 @@ class MainWindow(QMainWindow):
 
         self.nav_dashboard = QPushButton(tr("nav.dashboard"))
         self.nav_day = QPushButton(tr("nav.day"))
+        self.nav_stats = QPushButton(tr("nav.stats"))
         self.nav_sessions = QPushButton(tr("nav.sessions"))
         self.nav_reports = QPushButton(tr("nav.reports"))
         self.nav_rules = QPushButton(tr("nav.rules"))
         self.nav_settings = QPushButton(tr("nav.settings"))
-        for button in (self.nav_dashboard, self.nav_day, self.nav_sessions,
-                       self.nav_reports, self.nav_rules, self.nav_settings):
+        for button in (self.nav_dashboard, self.nav_day, self.nav_stats,
+                       self.nav_sessions, self.nav_reports, self.nav_rules,
+                       self.nav_settings):
             button.setObjectName("Nav")
             button.setCheckable(True)
             button.setCursor(Qt.PointingHandCursor)
@@ -146,6 +148,7 @@ class MainWindow(QMainWindow):
         self._nav_kinds = {
             self.nav_dashboard: "dashboard",
             self.nav_day: "day",
+            self.nav_stats: "stats",
             self.nav_sessions: "sessions",
             self.nav_reports: "reports",
             self.nav_rules: "rules",
@@ -154,6 +157,7 @@ class MainWindow(QMainWindow):
         self.nav_dashboard.setChecked(True)
         self.nav_dashboard.clicked.connect(lambda: self._select_nav("dashboard"))
         self.nav_day.clicked.connect(lambda: self._select_nav("day"))
+        self.nav_stats.clicked.connect(lambda: self._select_nav("stats"))
         self.nav_sessions.clicked.connect(lambda: self._select_nav("sessions"))
         self.nav_reports.clicked.connect(lambda: self._select_nav("reports"))
         self.nav_rules.clicked.connect(lambda: self._select_nav("rules"))
@@ -408,6 +412,12 @@ class MainWindow(QMainWindow):
         self.day_page = DayPage(self.service)
         self.pages.addWidget(self.day_page)
 
+        # The stats screen: what the whole record says, measured and undecorated.
+        from app.ui.qt.stats import StatsPage
+
+        self.stats_page = StatsPage(self.service)
+        self.pages.addWidget(self.stats_page)
+
         # Settings is a page in the same stack as the rest, not a window he has
         # to close: the sidebar lands on it like any other screen.
         self.settings_page = SettingsPage(self.service)
@@ -550,6 +560,7 @@ class MainWindow(QMainWindow):
         dead end and no link points at a screen that does not exist."""
         self.nav_dashboard.setChecked(page == "dashboard")
         self.nav_day.setChecked(page == "day")
+        self.nav_stats.setChecked(page == "stats")
         self.nav_sessions.setChecked(page == "sessions")
         self.nav_reports.setChecked(page == "reports")
         self.nav_rules.setChecked(page == "rules")
@@ -557,6 +568,9 @@ class MainWindow(QMainWindow):
         if page == "day":
             self.day_page.refresh()
             self.pages.setCurrentWidget(self.day_page)
+        elif page == "stats":
+            self.stats_page.refresh()
+            self.pages.setCurrentWidget(self.stats_page)
         elif page == "sessions":
             self.pages.setCurrentWidget(self.sessions)
         elif page == "reports":
@@ -711,7 +725,20 @@ class MainWindow(QMainWindow):
         if self._study_window is None:
             self._open_study_reader(active)
         if self._study_window is not None:
-            self._study_window.set_remaining(int(active.get("remaining_seconds") or 0))
+            # Study time, not wall time: the reader counts what he actually
+            # studies, so a 30-minute sitting on 25/5 reads 25 minutes.
+            self._study_window.set_remaining(
+                int(active.get("work_remaining_seconds",
+                               active.get("remaining_seconds", 0)) or 0)
+            )
+            pomodoro_now = active.get("pomodoro")
+            on_break_now = (isinstance(pomodoro_now, dict)
+                            and pomodoro_now.get("kind") != "WORK")
+            self._study_window.set_break(
+                int(pomodoro_now.get("remaining_seconds") or 0)
+                if on_break_now else None
+            )
+            self._study_window.set_paused(bool(active.get("paused_manual")))
             # The reader carries the light sign that the extension is talking to
             # the agent: without it the browser is closed for the sitting, so it
             # is the one fact worth showing on that window.
@@ -845,12 +872,29 @@ class MainWindow(QMainWindow):
             session, path, self.service.db, probe=self._study_probe, parent=None,
         )
         self._study_window.closed.connect(self._study_window_closed)
+        self._study_window.pause_toggled.connect(self._toggle_study_pause)
         self._study_window.show()
         self._study_window.raise_()
         self._study_window.activateWindow()
 
     def _study_window_closed(self) -> None:
         self._study_window = None
+
+    def _toggle_study_pause(self, paused: bool) -> None:
+        """His pause button: freeze the sitting, or pick it back up.
+
+        The sitting's own clock is what freezes, so the time he spends paused is
+        given back and never counts as study - not in the sitting's totals, not
+        in the day's study total, not in the stats. A pause he asked for ends
+        only when he asks, even with him sitting right there.
+        """
+        try:
+            if paused:
+                self.service.pause_study_now()
+            else:
+                self.service.resume_study_now()
+        except Exception:  # noqa: BLE001 - a button must never break the sitting
+            log.warning("Could not change the sitting's pause.", exc_info=True)
 
     # ------------------------------------------------- study questions window
     def _remember_running(self, active: dict) -> None:
@@ -1263,6 +1307,7 @@ class MainWindow(QMainWindow):
         self.brand.setText(tr("mw.title"))
         self.nav_dashboard.setText(tr("nav.dashboard"))
         self.nav_day.setText(tr("nav.day"))
+        self.nav_stats.setText(tr("nav.stats"))
         self.nav_sessions.setText(tr("nav.sessions"))
         self.nav_reports.setText(tr("nav.reports"))
         self.nav_rules.setText(tr("nav.rules"))

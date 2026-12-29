@@ -334,3 +334,74 @@ def test_a_zoom_store_that_is_not_a_map_is_left_alone(reader_qapp) -> None:
     assert [key for key, _value in db.writes if key == "reader_zoom_by_path"] == []
     assert db.settings["reader_zoom_by_path"] == "not a map"
     window.close()
+
+
+# ------------------------------------------------- what the sitting requires
+def _session_with_pages(pdf_path: str):
+    from app.core.study.models import StudySession
+
+    return StudySession(
+        date="2026-12-21", start_time="16:00", duration_seconds=1800,
+        subject="منطق", name="صفحة 1 لصفحة 3", pdf_path=pdf_path,
+    )
+
+
+def test_the_strip_shows_the_subject_and_the_required_pages(reader_qapp) -> None:
+    from app.ui.qt.pdf_reader import StudyPdfWindow
+
+    set_language("en")
+    pdf = _make_pdf()
+    window = StudyPdfWindow(_session_with_pages(pdf), pdf, _FakeDB())
+    _wait_loaded(window, reader_qapp)
+    assert window.strip_subject.text() == "منطق"
+    assert "1-3" in window.strip_pages.text()
+    # The sitting's own name is on the strip, whole, with the full text on hover.
+    assert window.strip_name.toolTip() == "صفحة 1 لصفحة 3"
+    window.set_remaining(1500)
+    assert "25m" in window.remaining_label.text()      # 1500s, as he reads it
+    window.close()
+
+
+def test_a_sitting_with_no_pages_in_its_name_shows_no_chip(reader_qapp) -> None:
+    from app.ui.qt.pdf_reader import StudyPdfWindow
+
+    pdf = _make_pdf()
+    window = StudyPdfWindow(_session(pdf), pdf, _FakeDB())
+    _wait_loaded(window, reader_qapp)
+    assert not window.strip_pages.isVisibleTo(window)
+    window.close()
+
+
+def test_pausing_stops_the_clock_and_says_so(reader_qapp) -> None:
+    from app.ui.qt.pdf_reader import StudyPdfWindow
+
+    pdf = _make_pdf()
+    window = StudyPdfWindow(_session(pdf), pdf, _FakeDB())
+    _wait_loaded(window, reader_qapp)
+    window.set_remaining(600)
+    seen: list[bool] = []
+    window.pause_toggled.connect(seen.append)
+    window.pause_button.click()
+    assert seen == [True]                 # the window asks the agent to pause
+
+    window.set_paused(True)
+    assert "Paused" in window.remaining_label.text()
+    assert window.pause_button.text() != "Pause"      # it now offers resume
+    window.set_paused(False)
+    assert "left" in window.remaining_label.text()
+    window.close()
+
+
+def test_a_break_says_break_instead_of_counting_study_time(reader_qapp) -> None:
+    from app.ui.qt.pdf_reader import StudyPdfWindow
+
+    pdf = _make_pdf()
+    window = StudyPdfWindow(_session(pdf), pdf, _FakeDB())
+    _wait_loaded(window, reader_qapp)
+    window.set_remaining(900)
+    window.set_break(240)
+    assert "Break" in window.remaining_label.text()
+    assert "900" not in window.remaining_label.text()
+    window.set_break(None)
+    assert "left" in window.remaining_label.text()
+    window.close()
