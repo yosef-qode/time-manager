@@ -23,7 +23,8 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime
 
-__all__ = ["DayLog", "Sample", "KIND_APP", "KIND_GAME", "KIND_SITE"]
+__all__ = ["DayLog", "Sample", "DaySummary", "summarise",
+           "KIND_APP", "KIND_GAME", "KIND_SITE"]
 
 log = logging.getLogger(__name__)
 
@@ -146,3 +147,48 @@ class DayLog:
         """Write the stretch in progress and stop."""
         moment = self._clock.mono() if now is None else float(now)
         self._close(moment)
+
+
+@dataclass(frozen=True)
+class DaySummary:
+    """One day, ready to draw: totals per kind, and the day's own shape."""
+
+    #: kind -> [(name, seconds)], longest first.
+    totals: dict[str, list[tuple[str, int]]]
+    #: Every row's place on a 24-hour line: (start fraction, end fraction, kind).
+    segments: list[tuple[float, float, str]]
+    #: Tracked seconds, which is not the same as the day's length: gaps are
+    #: time he was not at the machine, and they are left empty on purpose.
+    total_seconds: int
+
+
+def summarise(rows: list[dict]) -> DaySummary:
+    """Turn one day's rows into totals per kind and a line for the timeline."""
+    per_kind: dict[str, dict[str, int]] = {}
+    segments: list[tuple[float, float, str]] = []
+    total = 0
+    for row in rows:
+        kind = str(row.get("kind") or KIND_APP)
+        name = str(row.get("name") or "")
+        seconds = int(row.get("seconds") or 0)
+        if not name or seconds <= 0:
+            continue
+        total += seconds
+        bucket = per_kind.setdefault(kind, {})
+        bucket[name] = bucket.get(name, 0) + seconds
+        try:
+            start = datetime.fromisoformat(str(row["started_at"]))
+            end = datetime.fromisoformat(str(row["ended_at"]))
+        except (KeyError, ValueError):
+            continue
+        day_start = start.replace(hour=0, minute=0, second=0, microsecond=0)
+        left = (start - day_start).total_seconds() / 86400.0
+        right = (end - day_start).total_seconds() / 86400.0
+        left = max(0.0, min(1.0, left))
+        right = max(left, min(1.0, right))
+        segments.append((left, right, kind))
+    totals = {
+        kind: sorted(bucket.items(), key=lambda item: (-item[1], item[0]))
+        for kind, bucket in per_kind.items()
+    }
+    return DaySummary(totals=totals, segments=segments, total_seconds=total)

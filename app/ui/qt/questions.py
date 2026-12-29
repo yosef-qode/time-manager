@@ -127,10 +127,17 @@ class QuestionsWindow(QDialog):
             root.addWidget(note)
 
         questions = []
+        matched = 0
         try:
-            questions = service.study_questions_for(session)
+            questions, matched = service.study_question_plan(session)
         except Exception:  # noqa: BLE001 - a missing bank must not block the window
             log.warning("Could not read the questions for this sitting.", exc_info=True)
+        if matched > len(questions):
+            # Say it plainly: a short set out of a bigger bank, not the whole
+            # subject and not a missing chunk of it.
+            subset = QLabel(tr("questions.subset", shown=len(questions), total=matched))
+            subset.setObjectName("Hint")
+            root.addWidget(subset)
 
         body = QScrollArea()
         body.setWidgetResizable(True)

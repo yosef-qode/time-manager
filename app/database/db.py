@@ -1483,6 +1483,22 @@ class Database:
             self._conn.commit()
         return len(kept)
 
+    def answered_question_ids(self, subject: str | None = None) -> set[int]:
+        """Every question he has answered at least once, for one subject or all."""
+        with self._lock:
+            if subject is None:
+                rows = self._conn.execute(
+                    "SELECT DISTINCT question_id FROM study_answers"
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    """SELECT DISTINCT a.question_id FROM study_answers a
+                       JOIN study_questions q ON q.id = a.question_id
+                       WHERE q.subject=?""",
+                    (str(subject),),
+                ).fetchall()
+        return {int(row["question_id"]) for row in rows}
+
     def study_answers(self, session_key: str) -> dict[int, str]:
         """What he answered in one sitting, keyed by question id."""
         with self._lock:

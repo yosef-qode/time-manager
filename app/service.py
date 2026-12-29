@@ -1284,7 +1284,33 @@ class AgentService:
             self.db.set_setting(_QUESTIONS_BANK_SETTING, digest)
         return parsed.count
 
-    def study_questions_for(self, session) -> list:
+    def study_question_plan(self, session) -> tuple[list, int]:
+        """(the questions this sitting asks, how many matched it at all).
+
+        A sitting asks a short set drawn from everything that matches: the
+        bank is much larger than one sitting's pages, and asking all of it
+        would turn a self-test into a wall. The second number is what the
+        window shows beside it, so "8 of 27" is visible rather than implied.
+        """
+        questions = self.study_questions_for(session, _all=True)
+        total = len(questions)
+        from app.core.study.questions import select_for_sitting
+        from app.core.study.runner import session_key
+
+        answered = set()
+        if self.db is not None:
+            try:
+                answered = self.db.answered_question_ids(
+                    str(getattr(session, "subject", "") or "")
+                )
+            except Exception:  # noqa: BLE001 - rotation is a nicety, not a need
+                answered = set()
+        return (
+            select_for_sitting(questions, key=session_key(session), answered=answered),
+            total,
+        )
+
+    def study_questions_for(self, session, *, _all: bool = False) -> list:
         """The questions one sitting should ask, by subject and page range."""
         from app.core.study.questions import (
             Question, page_range_from_text, questions_for_range,
@@ -1305,7 +1331,24 @@ class AgentService:
         ]
         span = page_range_from_text(getattr(session, "name", "") or "")
         low, high = span if span else (None, None)
-        return questions_for_range(stored, getattr(session, "subject", ""), low, high)
+        matched = questions_for_range(
+            stored, getattr(session, "subject", ""), low, high,
+        )
+        if _all:
+            return matched
+        from app.core.study.questions import select_for_sitting
+        from app.core.study.runner import session_key
+
+        answered = set()
+        try:
+            answered = self.db.answered_question_ids(
+                str(getattr(session, "subject", "") or "")
+            )
+        except Exception:  # noqa: BLE001
+            answered = set()
+        return select_for_sitting(
+            matched, key=session_key(session), answered=answered,
+        )
 
     def study_books(self) -> list[tuple[str, str]]:
         """(subject, the file's name) for every subject that has a book.

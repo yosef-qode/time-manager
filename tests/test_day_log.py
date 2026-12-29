@@ -7,7 +7,9 @@ of hours.
 import pytest
 
 from app.core.clock import FakeClock
-from app.core.tracking.daylog import KIND_APP, KIND_GAME, KIND_SITE, DayLog, Sample
+from app.core.tracking.daylog import (
+    KIND_APP, KIND_GAME, KIND_SITE, DayLog, Sample, summarise,
+)
 
 
 class _Store:
@@ -96,3 +98,33 @@ def test_a_stretch_under_a_second_is_not_a_row(clock) -> None:
     log.poll(Sample(KIND_APP, "code.exe"), now=0.0)
     log.poll(None, now=0.2)
     assert store.rows == []
+
+
+def test_summarise_adds_the_day_up() -> None:
+    rows = [
+        {"kind": KIND_APP, "name": "code.exe", "seconds": 600,
+         "started_at": "2026-12-29T09:00:00", "ended_at": "2026-12-29T09:10:00"},
+        {"kind": KIND_APP, "name": "code.exe", "seconds": 300,
+         "started_at": "2026-12-29T10:00:00", "ended_at": "2026-12-29T10:05:00"},
+        {"kind": KIND_SITE, "name": "youtube.com", "seconds": 1200,
+         "started_at": "2026-12-29T12:00:00", "ended_at": "2026-12-29T12:20:00"},
+        {"kind": KIND_GAME, "name": "League of Legends.exe", "seconds": 1800,
+         "started_at": "2026-12-29T21:00:00", "ended_at": "2026-12-29T21:30:00"},
+    ]
+    day = summarise(rows)
+    assert day.total_seconds == 600 + 300 + 1200 + 1800
+    assert day.totals[KIND_APP] == [("code.exe", 900)]
+    assert day.totals[KIND_SITE] == [("youtube.com", 1200)]
+    assert len(day.segments) == 4
+    # Nine in the morning is 9/24 of the way along the line.
+    start, end, kind = day.segments[0]
+    assert round(start, 4) == round(9 / 24, 4)
+    assert round(end, 4) == round((9 + 10 / 60) / 24, 4)
+    assert kind == KIND_APP
+
+
+def test_summarise_ignores_rows_with_nothing_in_them() -> None:
+    day = summarise([{"kind": KIND_APP, "name": "", "seconds": 60},
+                     {"kind": KIND_APP, "name": "x.exe", "seconds": 0}])
+    assert day.total_seconds == 0
+    assert day.totals == {}

@@ -15,6 +15,7 @@ from app.core.study.questions import (
     page_range_from_text,
     parse_questions,
     questions_for_range,
+    select_for_sitting,
     subject_matches,
 )
 
@@ -202,3 +203,46 @@ def test_import_keeps_the_answers_that_stay(tmp_path) -> None:
         assert db.study_answers("2026-12-29|13:00|فقه|تسميع 11-20") == {first_id: "ما كتبه هو"}
     finally:
         db.close()
+
+
+# ------------------------------------------------------------- the sitting
+
+
+def _many(count: int, subject: str = "فلسفة") -> list:
+    return [Question(subject, f"q{i}", 1, 10, id=i + 1) for i in range(count)]
+
+
+def test_a_sitting_asks_a_short_set_from_a_long_bank() -> None:
+    picked = select_for_sitting(_many(65), key="2026-12-30|13:00|فلسفة|تسميع 1-4", limit=10)
+    assert len(picked) == 10
+    assert len({q.id for q in picked}) == 10
+
+
+def test_the_same_sitting_draws_the_same_questions() -> None:
+    key = "2026-12-30|13:00|فلسفة|تسميع 1-4"
+    first = [q.id for q in select_for_sitting(_many(65), key=key, limit=10)]
+    again = [q.id for q in select_for_sitting(_many(65), key=key, limit=10)]
+    assert first == again
+
+
+def test_a_different_sitting_draws_a_different_set() -> None:
+    a = [q.id for q in select_for_sitting(_many(65), key="sitting-a", limit=10)]
+    b = [q.id for q in select_for_sitting(_many(65), key="sitting-b", limit=10)]
+    assert a != b
+
+
+def test_questions_he_already_answered_are_left_for_later() -> None:
+    answered = {1, 2, 3, 4, 5}
+    picked = select_for_sitting(_many(20), key="s", answered=answered, limit=10)
+    assert len(picked) == 10
+    assert not ({q.id for q in picked} & answered)
+
+
+def test_a_bank_that_fits_is_asked_whole() -> None:
+    questions = _many(6)
+    assert select_for_sitting(questions, key="s", limit=10) == questions
+
+
+def test_the_window_keeps_the_files_order() -> None:
+    picked = select_for_sitting(_many(40), key="s", limit=10)
+    assert [q.id for q in picked] == sorted(q.id for q in picked)

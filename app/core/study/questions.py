@@ -17,6 +17,7 @@ and the questions file are written in them: ١١-٢٠ is the range 11-20.
 from __future__ import annotations
 
 import json
+import random
 import re
 from dataclasses import dataclass
 
@@ -28,6 +29,7 @@ __all__ = [
     "parse_questions",
     "page_range_from_text",
     "questions_for_range",
+    "select_for_sitting",
     "subject_matches",
 ]
 
@@ -261,3 +263,42 @@ def parse_questions(text: str) -> QuestionImport:
             if problem is not None:
                 problems.append(problem)
     return QuestionImport(questions, problems)
+
+
+#: How many questions one sitting asks. A sitting covers a few pages of a much
+#: larger bank - philosophy alone has 65 questions over ten pages, and a
+#: three-page sitting would otherwise ask a third of them - so the sitting
+#: draws a short set from everything that matches.
+SITTING_QUESTIONS = 10
+
+
+def select_for_sitting(
+    questions: list[Question],
+    *,
+    key: str = "",
+    answered: set[int] | None = None,
+    limit: int = SITTING_QUESTIONS,
+) -> list[Question]:
+    """The handful a sitting actually asks, chosen from everything it matches.
+
+    Two rules make the choice useful rather than random noise:
+
+    * it is stable for one sitting, because the draw is seeded from the
+      sitting's own key. Reopening a sitting shows the same questions, so the
+      answers he wrote are still attached to the questions he was asked;
+    * it prefers questions he has not answered in an earlier sitting, so the
+      bank rotates instead of asking the same ten every time.
+    """
+    if limit <= 0 or len(questions) <= limit:
+        return list(questions)
+    unseen = [
+        question for question in questions
+        if question.id is None or not answered or question.id not in answered
+    ]
+    pool = unseen if len(unseen) >= limit else list(questions)
+    chooser = random.Random(str(key) or "sitting")
+    picked = chooser.sample(pool, limit)
+    # Keep the file's order in the window: a shuffled list reads as a mistake.
+    order = {id(question): index for index, question in enumerate(questions)}
+    picked.sort(key=lambda question: order.get(id(question), 0))
+    return picked
