@@ -328,6 +328,17 @@ def _edit_problem_key(message: str) -> str:
     return "study.problem.invalid"
 
 
+def _work_remaining(item: ActiveSession, config) -> int:
+    """Study seconds left in a sitting, with its breaks taken out."""
+    from app.core.study.pomodoro import work_remaining_seconds
+
+    if config is None or not getattr(config, "enabled", False):
+        return max(0, int(item.remaining_seconds))
+    return work_remaining_seconds(
+        int(item.elapsed_seconds), config, int(item.remaining_seconds)
+    )
+
+
 def _session_payload(
     item: ActiveSession | None,
     interval=None,
@@ -345,7 +356,11 @@ def _session_payload(
         "elapsed_seconds": item.elapsed_seconds,
         "remaining_seconds": item.remaining_seconds,
         "paused": item.paused,
+        "paused_manual": item.paused_manual,
         "paused_seconds": item.paused_seconds,
+        #: Study seconds still ahead of him, breaks excluded: the number the
+        #: reader counts down. Equal to `remaining_seconds` with Pomodoro off.
+        "work_remaining_seconds": _work_remaining(item, config),
         "waiting": item.waiting,
         "waited_seconds": item.waited_seconds,
         "ready": item.ready,
@@ -447,6 +462,20 @@ class AgentService:
 
         try:
             self.settings.validate()
+            # Before anything opens the profile: a profile that ended up
+            # outside the data folder (an old launcher, a stored path, a copy
+            # next to an exe) is picked up rather than silently replaced by an
+            # empty one. A copy, never a move, and only when there is nothing
+            # there yet.
+            if not self.read_only_note:
+                try:
+                    from app.config.adopt import adopt_stray_profile
+
+                    adopted = adopt_stray_profile(Path(self.db_path))
+                    if adopted is not None:
+                        log.info("Picked up the profile from %s.", adopted)
+                except Exception:  # noqa: BLE001 - adoption must not block a start
+                    log.warning("Could not look for an older profile.", exc_info=True)
             self.db = Database(self.db_path).connect()
             recovered = self.db.recover_open_sessions()
             if recovered:
@@ -497,7 +526,11 @@ class AgentService:
                 from app.core.tracking.daylog import DayLog
 
                 self.day_log = DayLog(self.db, self.clock)
-                self.db.prune_activity(30)
+                # Fold what is older than the detail window into per-day
+                # totals, and let the horizon roll at a year. Runs once per
+                # launch, is idempotent, and is what makes a year view possible
+                # without keeping a year of window titles.
+                self.db.compact_activity(30, 400)
             except Exception:  # noqa: BLE001 - a day log is not worth a failed start
                 log.warning("Could not start the day log.", exc_info=True)
                 self.day_log = None
@@ -1525,6 +1558,18 @@ class AgentService:
             return []
         return self.db.list_study_schedules()
 
+    def pause_study_now(self) -> bool:
+        """Pause the running sitting because he pressed the reader's button."""
+        if self.study is None:
+            return False
+        return self.study.pause_manually()
+
+    def resume_study_now(self) -> bool:
+        """Resume a sitting he paused himself."""
+        if self.study is None:
+            return False
+        return self.study.resume_manually()
+
     def study_state(self) -> dict | None:
         """What the browser needs to know about the running sitting."""
         if self.study is None:
@@ -1541,6 +1586,7 @@ class AgentService:
             "counted_domains": list(active.session.counted_domains),
             "on_break": on_break,
             "paused": active.paused,
+            "paused_manual": active.paused_manual,
             # Named, never inferred from an empty list: the three-way setting
             # the sitting carries (block_all / allowlist / open).
             "website_policy": active.session.website_policy,

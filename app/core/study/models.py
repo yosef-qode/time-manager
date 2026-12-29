@@ -356,6 +356,10 @@ class StudyPauseState:
 
     paused_seconds: int = 0
     paused_since: str | None = None
+    #: A pause he asked for with the reader's pause button. Same freeze as the
+    #: absence pause, different ending: this one waits for him to press resume,
+    #: and never ends by itself when he is back at the machine.
+    paused_manual: bool = False
     waited_seconds: int = 0
     break_ends_at: str | None = None
     started_at: str | None = None

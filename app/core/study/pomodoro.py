@@ -240,6 +240,51 @@ def _clip(remaining: int, session_remaining_seconds: int | None) -> int:
     return max(0, min(remaining, session_remaining_seconds))
 
 
+def work_elapsed_seconds(elapsed_seconds: int, config: PomodoroConfig) -> int:
+    """How much of `elapsed_seconds` was work rather than break."""
+    if not config.enabled:
+        return max(0, int(elapsed_seconds))
+    elapsed = max(0, int(elapsed_seconds))
+    work = config.work_seconds
+    short = config.break_seconds
+    long_break = config.long_break_seconds
+    cycle = config.cycle_seconds
+    rounds, position = divmod(elapsed, cycle)
+    done = rounds * config.cycles_before_long_break * work
+    for index in range(1, config.cycles_before_long_break + 1):
+        if position <= 0:
+            break
+        step = min(position, work)
+        done += step
+        position -= step
+        if position <= 0:
+            break
+        span = long_break if index == config.cycles_before_long_break else short
+        position -= min(position, span)
+    return done
+
+
+def work_remaining_seconds(
+    elapsed_seconds: int,
+    config: PomodoroConfig,
+    session_remaining_seconds: int,
+) -> int:
+    """Study seconds still ahead of him, with the breaks taken out.
+
+    This is the number the reader counts down: a 30-minute sitting on 25/5
+    reads 25 minutes of study, because the five-minute break is not study time.
+    Derived from the same arithmetic as `interval_at`, so it needs no stored
+    state, cannot drift from the session's own clock, and freezes with it.
+    """
+    remaining = max(0, int(session_remaining_seconds))
+    if not config.enabled:
+        return remaining
+    total = int(elapsed_seconds) + remaining
+    work_total, _rest = pomodoro_split(total, config)
+    done = work_elapsed_seconds(int(elapsed_seconds), config)
+    return max(0, min(remaining, work_total - done))
+
+
 def pomodoro_split(duration_seconds: int, config: PomodoroConfig) -> tuple[int, int]:
     """How a window divides into (work, break) seconds.
 

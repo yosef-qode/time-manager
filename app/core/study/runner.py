@@ -103,6 +103,9 @@ class ActiveSession:
     #: Absence pause: time given back because nobody was there.
     paused_seconds: int = 0
     paused: bool = False
+    #: True when the pause came from his own button rather than from absence:
+    #: that one waits for him to resume and never ends by itself.
+    paused_manual: bool = False
     #: The wait after a break: time given back because he has not pressed
     #: continue. `waiting` means the wait is live right now.
     waited_seconds: int = 0
@@ -226,6 +229,7 @@ def _active_item(session: StudySession, started: datetime,
         remaining_seconds=max(0, session.duration_seconds - elapsed),
         paused_seconds=int(state.paused_seconds) + frozen.paused_now,
         paused=state.paused_since is not None,
+        paused_manual=bool(state.paused_manual),
         waited_seconds=int(state.waited_seconds) + frozen.waiting_now,
         waiting=frozen.waiting,
         waiting_seconds=frozen.waiting_now,
@@ -776,6 +780,7 @@ class StudySessionMachine:
                 self._flush_activity(force=True)
                 self._audit("STUDY_SESSION_ENDED", "info",
                             f"{previous_key or 'session'} released")
+                self._record_session_day(previous_key)
                 self._cancel_pending()
             self._phase = SessionPhase.IDLE
             self._key = None
@@ -800,6 +805,8 @@ class StudySessionMachine:
             # One sitting gave way to another without a gap: release the first
             # before arming the second, so its reminder still belongs to it.
             ended_now = True
+            self._flush_activity(force=True)
+            self._record_session_day(previous_key)
             self._audit("STUDY_SESSION_ENDED", "info",
                         f"{previous_key} replaced by {active.key}")
             if not sequential:
@@ -851,7 +858,11 @@ class StudySessionMachine:
             resumed = True
         # --- the absence pause, work time only ------------------------------
         elif active.paused:
-            if activity != StudyActivity.AWAY:
+            if active.paused_manual:
+                # He paused it himself: only he ends this one, even with him
+                # sitting right there in front of the machine.
+                self._away_seconds = 0.0
+            elif activity != StudyActivity.AWAY:
                 self._resume(active, now)
                 resumed = True
                 # Re-read the sitting so this tick already reports it running
@@ -1072,14 +1083,18 @@ class StudySessionMachine:
             log.warning("Could not store the study activity totals.", exc_info=True)
 
     # ----------------------------------------------------------------- pauses
-    def _pause(self, active: ActiveSession, now: datetime) -> None:
+    def _pause(self, active: ActiveSession, now: datetime, *,
+               manual: bool = False) -> None:
         state = self._db.get_study_state(active.key)
         self._db.set_study_state(
-            active.key, replace(state, paused_since=now.isoformat())
+            active.key,
+            replace(state, paused_since=now.isoformat(), paused_manual=manual),
         )
         self._audit(
             "STUDY_SESSION_PAUSED", "info",
-            f"{active.key}: nobody at the machine for {self.pause_after_seconds()}s",
+            f"{active.key}: "
+            + ("paused from the reader" if manual
+               else f"nobody at the machine for {self.pause_after_seconds()}s"),
         )
         self._cancel_pending()
 
@@ -1089,10 +1104,52 @@ class StudySessionMachine:
         extra = max(0, int((now - since).total_seconds())) if since else 0
         self._db.set_study_state(
             active.key,
-            replace(state, paused_seconds=int(state.paused_seconds) + extra, paused_since=None),
+            replace(state, paused_seconds=int(state.paused_seconds) + extra,
+                    paused_since=None, paused_manual=False),
         )
         self._audit("STUDY_SESSION_RESUMED", "info",
                     f"{active.key}: back after {extra}s paused")
+
+    def pause_manually(self, *, now: datetime | None = None) -> bool:
+        """Freeze the running sitting because he asked, from the reader."""
+        active = self.current()
+        if active is None or active.ready or active.paused:
+            return False
+        moment = now or self._clock.local_now()
+        self._pause(active, moment, manual=True)
+        return True
+
+    def resume_manually(self, *, now: datetime | None = None) -> bool:
+        """Unfreeze a sitting he paused himself, and nothing else."""
+        active = self.current()
+        if active is None or not active.paused_manual:
+            return False
+        moment = now or self._clock.local_now()
+        self._resume(active, moment)
+        return True
+
+    def _record_session_day(self, key: str | None) -> None:
+        """Write what a finished sitting counted, once, for the stats.
+
+        The stats read this instead of the sittings table, so a sitting he
+        deletes later does not rewrite a month of history. Keyed by the
+        sitting, so a sitting that ends twice rewrites its row rather than
+        adding a second one.
+        """
+        if not key or self._db is None:
+            return
+        parts = str(key).split("|")
+        if len(parts) < 3:
+            return
+        day, _start, subject = parts[0], parts[1], parts[2]
+        try:
+            totals = self._db.get_study_activity(key)
+            seconds = int(totals.get("active_seconds", 0) or 0)
+            self._db.record_session_day(
+                str(key), day=day, subject=subject, seconds=max(0, seconds)
+            )
+        except Exception:  # noqa: BLE001 - a stat must never stop a sitting
+            log.warning("Could not record the sitting's day total.", exc_info=True)
 
     def _abandon_frozen_time(self, key: str | None) -> None:
         """A sitting superseded by a later one drops its frozen time, so it

@@ -242,10 +242,15 @@ def cmd_regen_token() -> int:
 
 
 def cmd_show_extension_path() -> int:
-    """Where the unpacked browser extension lives in this install."""
-    from app.resources import extension_dir, is_frozen
+    """Where the unpacked browser extension lives for good.
 
-    path = extension_dir()
+    The stable copy in the profile, not the one inside this build: an update
+    replaces the app folder, and an extension loaded from there dies with it.
+    """
+    from app.resources import is_frozen, stable_extension_dir, sync_extension
+
+    sync_extension()
+    path = stable_extension_dir()
     print(f"Browser extension folder: {path}")
     if not (path / "manifest.json").is_file():
         print("  !! manifest.json not found, this build is missing its extension data.")
@@ -255,8 +260,7 @@ def cmd_show_extension_path() -> int:
     print("  2. Enable Developer mode")
     print("  3. 'Load unpacked' -> select the folder above")
     print("  4. Open the extension's Options and paste the pairing token (--show-token)")
-    if is_frozen():
-        print("(Packaged build: keep the folder in place; the agent reads it from there.)")
+    print("(This folder is in your Windows profile, so an update never moves it.)")
     return 0
 
 

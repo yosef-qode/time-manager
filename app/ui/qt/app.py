@@ -121,6 +121,15 @@ def _add_to_start_menu(service) -> None:
             startup.sync_with_setting(True)
         if db is not None:
             db.set_setting("last_exe_path", current)
+        # The same fact in a file, because adoption runs before any database is
+        # open: it is how a launch learns which folder the app last ran from.
+        try:
+            from app.config.settings import app_dir
+
+            app_dir().mkdir(parents=True, exist_ok=True)
+            (app_dir() / "last_exe_path").write_text(current, encoding="utf-8")
+        except OSError:
+            log.debug("Could not record where this launch ran from.", exc_info=True)
     except Exception:  # noqa: BLE001 - a shortcut must never cost a launch
         log.debug("Could not sync the launch entries.", exc_info=True)
 

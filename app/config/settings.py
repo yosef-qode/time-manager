@@ -137,7 +137,29 @@ class AppSettings:
 
     @property
     def resolved_db_path(self) -> Path:
-        return Path(self.db_path) if self.db_path else default_db_path()
+        """Where the profile lives: the stored path, or the default one.
+
+        A stored path is honoured, with one exception: when its folder no
+        longer exists, the app is not going to create a brand-new empty
+        profile there. That is what an update used to look like - the stored
+        path named the old extracted folder, the folder was replaced, and the
+        app silently started empty, which reads as "it forgot everything".
+        The default profile is used instead, and the log says so.
+        """
+        if not self.db_path:
+            return default_db_path()
+        stored = Path(self.db_path)
+        try:
+            parent_ok = stored.parent.exists()
+        except OSError:
+            parent_ok = False
+        if not parent_ok:
+            log.warning(
+                "The stored database path %s is gone (its folder no longer "
+                "exists); using the profile in %s instead.", stored, default_db_path(),
+            )
+            return default_db_path()
+        return stored
 
 
 def load_settings() -> AppSettings:

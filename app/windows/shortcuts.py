@@ -62,7 +62,7 @@ def shortcut_path(*, appdata: str | os.PathLike | None = None,
 
 
 def desktop_dir(home: str | os.PathLike | None = None) -> Path:
-    """The user's desktop folder, or where it would be.
+    r"""The user's desktop folder, or where it would be.
 
     `%USERPROFILE%\Desktop` first, then the OneDrive copy Windows redirects it
     to on many machines: a shortcut written to the wrong one of those two is a
