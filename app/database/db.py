@@ -26,7 +26,14 @@ from app.core.types import RuleState
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 19
+
+def _shift_day(day: str, offset: int) -> str:
+    """`day` (ISO) moved by `offset` days, as an ISO day."""
+    from datetime import date as _date, timedelta as _timedelta
+
+    return (_date.fromisoformat(str(day)) + _timedelta(days=int(offset))).isoformat()
+
+SCHEMA_VERSION = 20
 _SCHEMA_SQL = (Path(__file__).with_name("schema.sql")).read_text(encoding="utf-8")
 
 # v4 (weekly limits): SQLite cannot relax a table CHECK in place, so an
@@ -154,6 +161,35 @@ CREATE TABLE IF NOT EXISTS activity_log (
     domain     TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_activity_log_day ON activity_log(day, started_at);
+"""
+
+# v20 (a year of history): the detail of the last thirty days, and one row per
+# day per item for everything older, so a year view is possible without keeping
+# every stretch and every window title forever. `activity_daily` is what the
+# older days become: the title and the domain are dropped there, because a day
+# a month old only has to answer "which app, how long".
+#
+# `study_session_days` is the study side of the same idea: the seconds a sitting
+# actually counted, written when it completes, keyed by the sitting's own key so
+# a second completion rewrites rather than adds. Deleting a sitting therefore
+# does not rewrite the stats.
+_ACTIVITY_HISTORY_V20 = """
+CREATE TABLE IF NOT EXISTS activity_daily (
+    day     TEXT NOT NULL,
+    kind    TEXT NOT NULL,
+    name    TEXT NOT NULL,
+    seconds INTEGER NOT NULL CHECK (seconds > 0),
+    PRIMARY KEY (day, kind, name)
+);
+CREATE INDEX IF NOT EXISTS idx_activity_daily_day ON activity_daily(day);
+CREATE TABLE IF NOT EXISTS study_session_days (
+    session_key TEXT PRIMARY KEY,
+    day         TEXT NOT NULL,
+    subject     TEXT NOT NULL,
+    seconds     INTEGER NOT NULL CHECK (seconds >= 0),
+    updated_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_study_session_days_day ON study_session_days(day);
 """
 
 # v18 (study questions): what a subject's self-test asks, and what he answered.
@@ -398,6 +434,8 @@ class Database:
             self._migrate_study_questions()
         if current < 19:
             self._migrate_day_log()
+        if current < 20:
+            self._migrate_activity_history()
         self._migrate_away_pause_default()
         self._migrate_default_font()
         self._migrate_startup_default()
@@ -754,6 +792,60 @@ class Database:
         log.info("Migrating the database to schema v19 (day log).")
         self._conn.executescript(_DAY_LOG_V19)
         self._conn.commit()
+
+    def _migrate_activity_history(self) -> None:
+        """v19 -> v20: a year of history, and the study days the stats read.
+
+        Additive: an older build opens the same file and ignores both tables.
+        Nothing is compacted here - that is the service's job on each launch,
+        so an upgrade never folds anything before the new screen exists to
+        show it.
+        """
+        assert self._conn is not None
+        row = self._conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='activity_daily'"
+        ).fetchone()
+        if row is not None:
+            return
+        log.info("Migrating the database to schema v20 (a year of history).")
+        self._conn.executescript(_ACTIVITY_HISTORY_V20)
+        self._conn.commit()
+        self._backfill_study_session_days()
+
+    def _backfill_study_session_days(self) -> None:
+        """Give the stats the sittings he already has.
+
+        Without this, the stats page would start empty on the day he updates,
+        which reads as "it forgot my study history" even though every sitting
+        is still there. One pass, once, from the sittings and their counted
+        seconds; anything already written is left alone.
+        """
+        assert self._conn is not None
+        try:
+            rows = self._conn.execute(
+                """SELECT s.date, s.start_time, s.subject, s.name,
+                          a.active_seconds
+                   FROM study_sessions s
+                   LEFT JOIN study_activity a
+                     ON a.session_key = s.date || '|' || s.start_time || '|'
+                        || s.subject || '|' || s.name"""
+            ).fetchall()
+            written = 0
+            for row in rows:
+                seconds = int(row["active_seconds"] or 0)
+                key = f"{row['date']}|{row['start_time']}|{row['subject']}|{row['name']}"
+                self._conn.execute(
+                    """INSERT OR IGNORE INTO study_session_days
+                       (session_key, day, subject, seconds, updated_at)
+                       VALUES(?,?,?,?,?)""",
+                    (key, str(row["date"]), str(row["subject"]), seconds, utcnow_iso()),
+                )
+                written += 1
+            self._conn.commit()
+            if written:
+                log.info("Filled the per-day study totals for %s existing sittings.", written)
+        except Exception:  # noqa: BLE001 - a backfill must not block an upgrade
+            log.warning("Could not fill the per-day study totals.", exc_info=True)
 
     def _migrate_study_questions(self) -> None:
         """v17 -> v18: the questions a subject asks, and his answers.
@@ -1397,19 +1489,39 @@ class Database:
             self._conn.commit()
 
     def activity_for_day(self, day: str) -> list[dict]:
-        """Every stretch recorded for one local day, earliest first."""
+        """Every stretch recorded for one local day, earliest first.
+
+        A day older than the detail window has no stretches left, only its
+        folded totals: those come back as one row per item with no start or
+        end, so the day still answers "what did I use" without inventing times.
+        """
         with self._lock:
             rows = self._conn.execute(
                 "SELECT * FROM activity_log WHERE day=? ORDER BY started_at",
                 (str(day),),
             ).fetchall()
-        return [dict(row) for row in rows]
+            if rows:
+                return [dict(row) for row in rows]
+            folded = self._conn.execute(
+                """SELECT day, kind, name, seconds FROM activity_daily
+                   WHERE day=? ORDER BY seconds DESC""",
+                (str(day),),
+            ).fetchall()
+        return [
+            {"day": row["day"], "kind": row["kind"], "name": row["name"],
+             "seconds": int(row["seconds"]), "started_at": "", "ended_at": "",
+             "title": "", "domain": ""}
+            for row in folded
+        ]
 
     def activity_days(self, limit: int = 30) -> list[str]:
-        """The days that have anything recorded, newest first."""
+        """The days that have anything recorded, newest first (both stores)."""
         with self._lock:
             rows = self._conn.execute(
-                "SELECT DISTINCT day FROM activity_log ORDER BY day DESC LIMIT ?",
+                """SELECT day FROM (
+                       SELECT DISTINCT day FROM activity_log
+                       UNION SELECT day FROM activity_daily)
+                   ORDER BY day DESC LIMIT ?""",
                 (int(limit),),
             ).fetchall()
         return [str(row["day"]) for row in rows]
@@ -1432,12 +1544,161 @@ class Database:
             self._conn.commit()
         return int(cursor.rowcount or 0)
 
-    def clear_activity(self) -> int:
-        """Forget the whole day log; returns how many rows went."""
+    def compact_activity(self, detail_days: int = 30, keep_days: int = 400) -> dict:
+        """Fold days older than `detail_days` into per-day totals.
+
+        The detail of the last `detail_days` days stays exactly as recorded -
+        stretches with their window titles and domains. Anything older is
+        summed into `activity_daily`, one row per day per kind per name, and
+        the detail rows are dropped: that is where a year of history stops
+        costing a year of stretches. Days older than `keep_days` leave the
+        totals too, so the horizon is rolling rather than endless.
+
+        Idempotent, and safe to run on every launch: a day is only folded once,
+        because folding deletes the rows it folded.
+        """
+        assert self._conn is not None
+        counts = {"folded_days": 0, "rows": 0, "dropped_days": 0}
+        detail_days = max(1, int(detail_days))
+        keep_days = max(detail_days, int(keep_days))
         with self._lock:
-            cursor = self._conn.execute("DELETE FROM activity_log")
+            rows = self._conn.execute(
+                "SELECT DISTINCT day FROM activity_log ORDER BY day DESC"
+            ).fetchall()
+        days = [str(row["day"]) for row in rows]
+        if not days:
+            # Nothing in detail: there is nothing to fold, and the horizon still
+            # has to roll, so the oldest folded day goes when a year is up.
+            self._drop_folded_before(keep_days)
+            return counts
+        newest = days[0]
+        detail_cutoff = _shift_day(newest, -(detail_days - 1))
+        keep_cutoff = _shift_day(newest, -(keep_days - 1))
+        with self._lock:
+            old_days = [day for day in days if day < detail_cutoff]
+            for day in old_days:
+                rows = self._conn.execute(
+                    """SELECT kind, name, SUM(seconds) AS seconds FROM activity_log
+                       WHERE day=? GROUP BY kind, name""",
+                    (day,),
+                ).fetchall()
+                for row in rows:
+                    self._conn.execute(
+                        """INSERT INTO activity_daily(day, kind, name, seconds)
+                           VALUES(?,?,?,?)
+                           ON CONFLICT(day, kind, name)
+                           DO UPDATE SET seconds = seconds + excluded.seconds""",
+                        (day, str(row["kind"]), str(row["name"]), int(row["seconds"])),
+                    )
+                self._conn.execute("DELETE FROM activity_log WHERE day=?", (day,))
+                counts["folded_days"] += 1
+                counts["rows"] += len(rows)
+            dropped = self._conn.execute(
+                "DELETE FROM activity_daily WHERE day < ?", (keep_cutoff,),
+            )
+            counts["dropped_days"] = int(dropped.rowcount or 0)
+            self._conn.commit()
+        if counts["folded_days"]:
+            log.info("Folded %s day(s) of detail into per-day totals.",
+                     counts["folded_days"])
+        return counts
+
+    def _drop_folded_before(self, keep_days: int) -> int:
+        """Roll the horizon when there is no detail left to date it by."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT MAX(day) AS last FROM activity_daily"
+            ).fetchone()
+            if row is None or row["last"] is None:
+                return 0
+            cutoff = _shift_day(str(row["last"]), -(max(1, int(keep_days)) - 1))
+            cursor = self._conn.execute(
+                "DELETE FROM activity_daily WHERE day < ?", (cutoff,),
+            )
             self._conn.commit()
         return int(cursor.rowcount or 0)
+
+    def activity_totals(self, first_day: str, last_day: str) -> list[dict]:
+        """Per-day, per-kind, per-name totals across a closed range of days.
+
+        Both stores answer here - the detail for the recent days and the
+        folded totals for the older ones - so a caller never has to know which
+        side of the thirty-day line a day falls on.
+        """
+        with self._lock:
+            rows = self._conn.execute(
+                """SELECT day, kind, name, SUM(seconds) AS seconds FROM activity_log
+                   WHERE day BETWEEN ? AND ? GROUP BY day, kind, name""",
+                (str(first_day), str(last_day)),
+            ).fetchall()
+            old = self._conn.execute(
+                """SELECT day, kind, name, seconds FROM activity_daily
+                   WHERE day BETWEEN ? AND ?""",
+                (str(first_day), str(last_day)),
+            ).fetchall()
+        return [dict(row) for row in rows] + [dict(row) for row in old]
+
+    def activity_year_bounds(self) -> tuple[str | None, str | None]:
+        """The oldest and newest days with anything recorded, from both stores."""
+        with self._lock:
+            row = self._conn.execute(
+                """SELECT MIN(day) AS first, MAX(day) AS last FROM (
+                       SELECT day FROM activity_log
+                       UNION ALL SELECT day FROM activity_daily)"""
+            ).fetchone()
+        if row is None or row["first"] is None:
+            return None, None
+        return str(row["first"]), str(row["last"])
+
+    def record_session_day(self, session_key: str, *, day: str, subject: str,
+                           seconds: int) -> None:
+        """Store what one completed sitting counted, once per sitting.
+
+        Keyed by the sitting, so a sitting that completes twice rewrites its
+        row instead of adding to it, and deleting the sitting afterwards does
+        not change the history the stats read.
+        """
+        with self._lock:
+            self._conn.execute(
+                """INSERT INTO study_session_days(session_key, day, subject, seconds, updated_at)
+                   VALUES(?,?,?,?,?)
+                   ON CONFLICT(session_key)
+                   DO UPDATE SET day=excluded.day, subject=excluded.subject,
+                                 seconds=excluded.seconds, updated_at=excluded.updated_at""",
+                (str(session_key), str(day), str(subject), int(seconds), utcnow_iso()),
+            )
+            self._conn.commit()
+
+    def study_days(self, first_day: str | None = None,
+                   last_day: str | None = None) -> dict[str, dict[str, int]]:
+        """Study seconds per day per subject, from the per-sitting rows."""
+        query = "SELECT day, subject, SUM(seconds) AS seconds FROM study_session_days"
+        args: list[str] = []
+        if first_day and last_day:
+            query += " WHERE day BETWEEN ? AND ?"
+            args = [str(first_day), str(last_day)]
+        query += " GROUP BY day, subject"
+        with self._lock:
+            rows = self._conn.execute(query, tuple(args)).fetchall()
+        out: dict[str, dict[str, int]] = {}
+        for row in rows:
+            out.setdefault(str(row["day"]), {})[str(row["subject"])] = int(row["seconds"])
+        return out
+
+    def clear_activity(self) -> int:
+        """Forget the whole day log; returns how many rows went.
+
+        Both stores: the detail of the last thirty days and the folded totals
+        behind it, so "clear" means the history is gone rather than only its
+        recent part.
+        """
+        with self._lock:
+            cursor = self._conn.execute("DELETE FROM activity_log")
+            total = int(cursor.rowcount or 0)
+            cursor = self._conn.execute("DELETE FROM activity_daily")
+            total += int(cursor.rowcount or 0)
+            self._conn.commit()
+        return total
 
     # ------------------------------------------------------- study questions
     def study_questions(self, subject: str | None = None) -> list[dict]:

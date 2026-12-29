@@ -128,3 +128,102 @@ def test_summarise_ignores_rows_with_nothing_in_them() -> None:
                      {"kind": KIND_APP, "name": "x.exe", "seconds": 0}])
     assert day.total_seconds == 0
     assert day.totals == {}
+
+
+# ------------------------------------------------------- a year of history
+@pytest.fixture()
+def db(tmp_path):
+    from app.database.db import Database
+
+    database = Database(tmp_path / "history.db").connect()
+    yield database
+    database.close()
+
+
+def _row(db, day: str, name: str, seconds: int, kind: str = KIND_APP) -> None:
+    db.add_activity_row(
+        day=day, started=f"{day}T09:00:00", ended=f"{day}T10:00:00",
+        seconds=seconds, kind=kind, name=name, title="a title", domain="",
+    )
+
+
+def test_detail_older_than_thirty_days_is_folded_not_lost(db) -> None:
+    # Forty days, newest first, so the oldest ten fall outside the window.
+    from datetime import date, timedelta
+
+    today = date(2026, 12, 29)
+    for offset in range(40):
+        day = (today - timedelta(days=offset)).isoformat()
+        _row(db, day, "code.exe", 600)
+        _row(db, day, "code.exe", 300)
+    counts = db.compact_activity(detail_days=30)
+    assert counts["folded_days"] == 10
+    # The detail of the last thirty days is untouched, stretches and all.
+    assert len(db.activity_for_day((today - timedelta(days=29)).isoformat())) == 2
+    # The older day keeps its total, without its stretches or its title.
+    old = db.activity_for_day((today - timedelta(days=35)).isoformat())
+    assert len(old) == 1 and old[0]["seconds"] == 900 and old[0]["title"] == ""
+    # A second pass folds nothing: the rows it folded are gone.
+    assert db.compact_activity(detail_days=30)["folded_days"] == 0
+
+
+def test_a_range_reads_both_stores(db) -> None:
+    from datetime import date, timedelta
+
+    today = date(2026, 12, 29)
+    for offset in (1, 45):
+        _row(db, (today - timedelta(days=offset)).isoformat(), "code.exe", 600)
+    db.compact_activity(detail_days=30)
+    rows = db.activity_totals((today - timedelta(days=60)).isoformat(), today.isoformat())
+    assert sorted(row["seconds"] for row in rows) == [600, 600]
+
+
+def test_the_horizon_rolls_instead_of_growing_forever(db) -> None:
+    from datetime import date, timedelta
+
+    today = date(2026, 12, 29)
+    _row(db, (today - timedelta(days=500)).isoformat(), "code.exe", 600)
+    _row(db, (today - timedelta(days=40)).isoformat(), "code.exe", 600)
+    db.compact_activity(detail_days=30, keep_days=365)
+    first, last = db.activity_year_bounds()
+    assert first == (today - timedelta(days=40)).isoformat()
+
+
+def test_clearing_takes_the_folded_totals_too(db) -> None:
+    from datetime import date, timedelta
+
+    today = date(2026, 12, 29)
+    _row(db, (today - timedelta(days=45)).isoformat(), "code.exe", 600)
+    _row(db, today.isoformat(), "code.exe", 600)
+    db.compact_activity(detail_days=30)
+    assert db.clear_activity() == 2
+    assert db.activity_for_day(today.isoformat()) == []
+    assert db.activity_year_bounds() == (None, None)
+
+
+def test_a_completed_sitting_writes_its_day_once(db) -> None:
+    db.record_session_day("k1", day="2026-12-29", subject="منطق", seconds=1500)
+    db.record_session_day("k1", day="2026-12-29", subject="منطق", seconds=1500)
+    db.record_session_day("k2", day="2026-12-29", subject="منطق", seconds=600)
+    assert db.study_days() == {"2026-12-29": {"منطق": 2100}}
+
+
+def test_study_days_survive_the_sitting_being_deleted(db) -> None:
+    """The stats read their own table, so history is not rewritten by a delete."""
+    from app.core.study.models import StudySession
+
+    session = StudySession(
+        date="2026-12-29", start_time="18:00", duration_seconds=1800,
+        subject="فقه", name="صفحة 1 لصفحة 5", pdf_path="book.pdf",
+    )
+    session_id = db.add_study_session(session)
+    db.set_study_activity(
+        f"{session.date}|{session.start_time}|{session.subject}|{session.name}",
+        {"active_seconds": 1500, "passive_seconds": 0, "away_seconds": 0},
+    )
+    db.record_session_day(
+        f"{session.date}|{session.start_time}|{session.subject}|{session.name}",
+        day=session.date, subject=session.subject, seconds=1500,
+    )
+    db.delete_study_session(session_id)
+    assert db.study_days()["2026-12-29"] == {"فقه": 1500}
