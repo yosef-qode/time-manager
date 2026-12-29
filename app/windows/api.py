@@ -27,7 +27,12 @@ log = logging.getLogger(__name__)
 IS_WINDOWS = os.name == "nt"
 
 _WM_CLOSE = 0x0010
+_WM_GETTEXT = 0x000D
+_SMTO_BLOCK = 0x0001
 _SMTO_ABORTIFHUNG = 0x0002
+#: How long the foreground window gets to answer with its title. Long enough
+#: for a healthy app, short enough that a hung one cannot stall the tick.
+_TITLE_TIMEOUT_MS = 150
 _GA_ROOT = 2
 _PROCESS_TERMINATE = 0x0001
 
@@ -60,6 +65,13 @@ def _u32() -> Any:
         u.EnumWindows.argtypes = [ctypes.c_void_p, wt.LPARAM]
         u.GetLastInputInfo.restype = wt.BOOL
         u.GetLastInputInfo.argtypes = [ctypes.c_void_p]
+        # Declared explicitly: an HWND passed to an undeclared function is
+        # marshalled as a C int, which truncates it on 64-bit Windows, so the
+        # call fails and the title comes back empty on every real machine.
+        u.GetWindowTextLengthW.restype = ctypes.c_int
+        u.GetWindowTextLengthW.argtypes = [wt.HWND]
+        u.GetWindowTextW.restype = ctypes.c_int
+        u.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
         _user32 = u
     return _user32
 
@@ -108,21 +120,37 @@ def foreground_title() -> str:
     The day log keeps this beside the app name: "Chrome" says little, "مسائل
     الفقه — Google Chrome" says what the hour was. It is read from the window,
     not from the process, so a locked screen or a secure desktop answers "".
+
+    Read through SendMessageTimeoutW rather than GetWindowTextW, because the
+    title lives in the other process: GetWindowText sends it WM_GETTEXT and
+    waits for as long as that process takes to answer. A hung browser would
+    therefore freeze the caller - and the caller is the monitor's tick, which
+    is every limit in the app, not just the day log. SMTO_ABORTIFHUNG with a
+    short timeout answers "" instead and the tick keeps its schedule.
     """
     if not IS_WINDOWS:
         return ""
     try:
-        hwnd = _u32().GetForegroundWindow()
+        u = _u32()
+        hwnd = u.GetForegroundWindow()
         if not hwnd:
             return ""
-        length = _u32().GetWindowTextLengthW(hwnd)
+        length = int(u.GetWindowTextLengthW(hwnd))
         if length <= 0:
             return ""
         buffer = ctypes.create_unicode_buffer(length + 1)
-        _u32().GetWindowTextW(hwnd, buffer, length + 1)
+        address = ctypes.cast(buffer, ctypes.c_void_p).value or 0
+        result = ctypes.c_ulonglong(0)
+        ok = u.SendMessageTimeoutW(
+            hwnd, _WM_GETTEXT, wt.WPARAM(length + 1), wt.LPARAM(address),
+            _SMTO_ABORTIFHUNG | _SMTO_BLOCK, _TITLE_TIMEOUT_MS,
+            ctypes.byref(result),
+        )
+        if not ok:
+            return ""
         return str(buffer.value or "").strip()
     except Exception:  # noqa: BLE001
-        log.debug("GetWindowText failed.", exc_info=True)
+        log.debug("Reading the foreground window's title failed.", exc_info=True)
         return ""
 
 

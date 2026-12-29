@@ -24,8 +24,16 @@ if ($LASTEXITCODE -ne 0) { py -3 -m venv .build-venv }
 
 # 2. Test-suite gate: never ship a red build ----------------------------------
 Write-Host "== Running the test suite ==" -ForegroundColor Cyan
-.\.build-venv\Scripts\python -m pytest -q
-if ($LASTEXITCODE -ne 0) { throw "Tests failed - aborting the build." }
+# `-ra --tb=short` is for this log, not for the developer: when the suite dies
+# on the build machine, the log is the only evidence, and a bare `-q` run that
+# is killed leaves no summary at all (that is how the 1.8.25 gate failed: 20
+# minutes of dots, then nothing). The exit code is printed for the same reason.
+.\.build-venv\Scripts\python -m pytest -q -ra --tb=short
+$testExit = $LASTEXITCODE
+if ($testExit -ne 0) {
+    Write-Host "pytest exit code: $testExit" -ForegroundColor Red
+    throw "Tests failed - aborting the build."
+}
 
 # 3. Bundle --------------------------------------------------------------------
 Write-Host "== PyInstaller ==" -ForegroundColor Cyan
