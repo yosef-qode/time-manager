@@ -18,14 +18,22 @@ def _check(checks, key):
 
 
 def test_run_reports_every_check_even_where_it_cannot_answer():
+    from app.windows import api
+
     checks = health.run(port=0)
     assert [c.key for c in checks] == ["idle", "foreground", "extension",
                                        "browser", "database"]
-    # Off Windows the two desktop checks say "not applicable", not "passed".
-    for key in ("idle", "foreground"):
-        check = _check(checks, key)
-        assert check.unsupported is True
-        assert check.ok is False
+    if api.IS_WINDOWS:
+        # On a real Windows machine the two desktop checks must answer, not
+        # shrug: "not applicable" there would be the 1.8.29 bug all over again.
+        for key in ("idle", "foreground"):
+            assert _check(checks, key).unsupported is False, key
+    else:
+        # Off Windows they say "not applicable", not "passed".
+        for key in ("idle", "foreground"):
+            check = _check(checks, key)
+            assert check.unsupported is True
+            assert check.ok is False
 
 
 def test_unknown_idle_is_a_failed_check_not_a_quiet_pass(monkeypatch):
