@@ -408,6 +408,9 @@ class DayPage(QWidget):
         self.timeline_title.setObjectName("SectionTitle")
         day_layout.addWidget(self.timeline_title)
         self.timeline = _Timeline()
+        self.timeline.setSizePolicy(QSizePolicy.Policy.Preferred,
+                                    QSizePolicy.Policy.Expanding)
+        self.timeline.setMaximumHeight(110)
         day_layout.addWidget(self.timeline)
         self.gap_note = QLabel(tr("day.gap_note"))
         self.gap_note.setObjectName("Hint")
@@ -430,17 +433,28 @@ class DayPage(QWidget):
         self.strip_title = QLabel(tr("day.strip_title"))
         self.strip_title.setObjectName("SectionTitle")
         day_layout.addWidget(self.strip_title)
-        strip = QHBoxLayout()
+        self.strip_widget = QWidget()
+        strip = QHBoxLayout(self.strip_widget)
+        strip.setContentsMargins(0, 0, 0, 0)
         strip.setSpacing(8)
         self.strip_columns: list[_DayColumn] = []
         for _index in range(7):
             column = _DayColumn()
-            column.setMaximumHeight(62)
+            # The week takes whatever height the window has left, so the day
+            # screen fills instead of ending in a void, and the day names and
+            # totals have room to be read rather than squeezed.
+            # A week column is a card, not a pillar: it takes the height a
+            # week card needs and stops there, so a tall window gets a band of
+            # days under the timeline rather than seven empty columns.
+            column.setMinimumHeight(96)
+            column.setMaximumHeight(170)
+            column.setSizePolicy(QSizePolicy.Policy.Preferred,
+                                 QSizePolicy.Policy.Expanding)
             self.strip_columns.append(column)
             strip.addWidget(column, 1)
-        day_layout.addLayout(strip)
+        day_layout.addWidget(self.strip_widget, 1)
 
-        root.addWidget(self.day_box)
+        root.addWidget(self.day_box, 1)
 
         # ----------------------------------------------------------- the week
         self.week_box = QWidget()
@@ -468,7 +482,7 @@ class DayPage(QWidget):
         self.week_note.setObjectName("SectionTitle")
         week_layout.addWidget(self.week_note)
         self.week_box.setVisible(False)
-        root.addWidget(self.week_box)
+        root.addWidget(self.week_box, 1)
 
         # ----------------------------------------------------------- the year
         self.year_box = QWidget()
@@ -484,8 +498,10 @@ class DayPage(QWidget):
         self.year_note.setObjectName("SectionTitle")
         year_layout.addWidget(self.year_note)
         self.year_box.setVisible(False)
-        root.addWidget(self.year_box)
+        root.addWidget(self.year_box, 1)
 
+        # Whatever is left over stays at the bottom as space, not as stretched
+        # controls: a card that grows to fill a tall window reads as empty.
         root.addStretch(1)
         self.refresh()
 
