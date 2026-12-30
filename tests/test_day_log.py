@@ -64,11 +64,14 @@ def test_a_title_change_is_a_new_stretch(clock) -> None:
 
 def test_an_idle_machine_records_nothing(clock) -> None:
     log, store = _log(clock, idle_limit=180)
-    log.poll(Sample(KIND_APP, "code.exe"), now=0.0)
-    # He walked away: the stretch ends where he was last seen, and the idle
-    # ticks record nothing at all.
-    log.poll(Sample(KIND_APP, "code.exe"), now=60.0, idle_seconds=200)
-    log.poll(Sample(KIND_APP, "code.exe"), now=600.0, idle_seconds=500)
+    sample = Sample(KIND_APP, "code.exe")
+    log.poll(sample, now=0.0, idle_seconds=0)
+    # He worked for a minute and then walked away. The idle ticks record
+    # nothing, and the stretch ends where he was last seen - at that last
+    # input - not at the moment the agent noticed he had gone.
+    log.poll(sample, now=60.0, idle_seconds=60)
+    log.poll(sample, now=300.0, idle_seconds=240)
+    log.poll(sample, now=600.0, idle_seconds=540)
     assert [r["seconds"] for r in store.rows] == [60]
     assert len(store.rows) == 1
 
@@ -227,3 +230,35 @@ def test_study_days_survive_the_sitting_being_deleted(db) -> None:
     )
     db.delete_study_session(session_id)
     assert db.study_days()["2026-12-29"] == {"فقه": 1500}
+
+
+def test_the_clock_stops_at_his_last_input(clock) -> None:
+    """Time he was away is not credited to the app he left open.
+
+    He used chrome until t=50 and walked away. The agent kept ticking, and at
+    t=240 it could see 190 seconds of no input. Chrome's stretch ends at 50 -
+    the last moment he touched the machine - not at 240.
+    """
+    log, store = _log(clock)
+    app = Sample(KIND_APP, "chrome.exe")
+    for moment in range(0, 51, 10):
+        log.poll(app, now=float(moment), idle_seconds=0.0)
+    log.poll(app, now=240.0, idle_seconds=190.0)
+    assert [(row["name"], row["seconds"]) for row in store.rows] == [("chrome.exe", 50)]
+
+
+def test_a_sleep_gap_is_not_credited(clock) -> None:
+    """A machine asleep for three hours must not credit three hours.
+
+    No tick happens while it sleeps, so the stretch that was open ends at the
+    last tick that saw him - and the one after the gap starts fresh at now.
+    """
+    log, store = _log(clock)
+    app = Sample(KIND_APP, "chrome.exe")
+    log.poll(app, now=0.0, idle_seconds=0.0)
+    log.poll(app, now=10.0, idle_seconds=10.0)
+    log.poll(app, now=10800.0, idle_seconds=2.0, gap_seconds=10790.0)
+    assert [(row["name"], row["seconds"]) for row in store.rows] == [("chrome.exe", 10)]
+    # And the time after waking is counted again, from now.
+    log.poll(None, now=10860.0, idle_seconds=0.0)
+    assert [row["seconds"] for row in store.rows] == [10, 60]

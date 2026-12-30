@@ -208,7 +208,7 @@ class MonitorLoop:
 
         snapshot = self._source.snapshot()
         web = self._web_state_provider() if self._web_state_provider else None
-        self._sample_day(snapshot)
+        self._sample_day(snapshot, gap=gap or 0.0)
         resolved = self._resolver.resolve(rules, snapshot, web_active=web)
 
         # Pause gate: suppressed rules are forced inactive (no counting) and
@@ -287,7 +287,7 @@ class MonitorLoop:
                 log.warning("Tick hook failed.", exc_info=True)
         return report
 
-    def _sample_day(self, snapshot) -> None:
+    def _sample_day(self, snapshot, gap: float = 0.0) -> None:
         """Hand the day log what has focus right now, once per tick.
 
         A browser on a page is a site, a known game process is a game, and
@@ -309,7 +309,8 @@ class MonitorLoop:
                 # is the tool he is using to look at the day. Nothing is
                 # recorded, so the stretch before it closes and the one after
                 # starts fresh.
-                self._day_log.poll(None, idle_seconds=snapshot.idle_seconds)
+                self._day_log.poll(None, idle_seconds=snapshot.idle_seconds,
+                                   gap_seconds=gap)
                 return
             if exe:
                 domain = ""
@@ -331,7 +332,8 @@ class MonitorLoop:
                     sample = Sample(kind=KIND_GAME, name=exe, title=title)
                 else:
                     sample = Sample(kind=KIND_APP, name=exe, title=title)
-            self._day_log.poll(sample, idle_seconds=snapshot.idle_seconds)
+            self._day_log.poll(sample, idle_seconds=snapshot.idle_seconds,
+                               gap_seconds=gap)
         except Exception:  # noqa: BLE001 - the day log never costs a tick
             log.warning("Could not record the day log sample.", exc_info=True)
 

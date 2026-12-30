@@ -87,13 +87,21 @@ class DayLog:
         *,
         now: float | None = None,
         idle_seconds: float | None = None,
+        gap_seconds: float | None = None,
     ) -> None:
         """Record what is focused now; `None` means nothing was."""
         moment = self._clock.mono() if now is None else float(now)
+        if gap_seconds and gap_seconds > 0:
+            # The machine slept, or the agent was blocked: no tick happened, so
+            # nothing was seen. The stretch that was open ended at the last
+            # tick, not now - otherwise a laptop asleep for three hours credits
+            # three hours to whatever was in front when it went to sleep.
+            self._close(moment - float(gap_seconds))
         if idle_seconds is not None and idle_seconds >= self._idle_limit:
             # He is not at the machine: close what was open and record nothing
-            # until he is back. The stretch ends where it was last seen.
-            self._close(moment)
+            # until he is back. The stretch ends where he was last seen - at
+            # his last input - not at the moment the agent noticed he was gone.
+            self._close(moment - float(idle_seconds))
             return
         if sample is None or not sample.name:
             self._close(moment)
