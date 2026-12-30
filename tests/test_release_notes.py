@@ -80,12 +80,23 @@ def test_nothing_written_down_is_empty_lists_not_an_error():
         "ar": [], "en": []}
 
 
+def _run_json(version="1.8.29", env=None):
+    """Run the command the build runs, and read its bytes as UTF-8.
+
+    `text=True` would decode with the host's locale, and on a Windows runner
+    that is cp1252, which cannot decode the Arabic the script prints on purpose.
+    The script writes UTF-8; the reader says so instead of guessing.
+    """
+    out = subprocess.run([sys.executable, str(SCRIPT), version, "--json"],
+                         capture_output=True, check=False, env=env)
+    stderr = out.stderr.decode("utf-8", "replace")
+    assert out.returncode == 0, stderr
+    return json.loads(out.stdout.decode("utf-8"))
+
+
 def test_the_command_line_prints_both_languages_as_json():
     """The build pipes this straight into dist/release-notes.json."""
-    out = subprocess.run([sys.executable, str(SCRIPT), "1.8.29", "--json"],
-                         capture_output=True, text=True, check=False)
-    assert out.returncode == 0, out.stderr
-    parsed = json.loads(out.stdout)
+    parsed = _run_json()
     assert set(parsed) == {"ar", "en"}
     repo = _notes("1.8.29", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
     assert parsed["ar"] == repo["ar"] and parsed["en"] == repo["en"]
@@ -104,7 +115,4 @@ def test_the_command_line_survives_a_console_that_cannot_print_arabic():
     import os
 
     env = dict(os.environ, PYTHONIOENCODING="cp1252")
-    out = subprocess.run([sys.executable, str(SCRIPT), "1.8.29", "--json"],
-                         capture_output=True, text=True, check=False, env=env)
-    assert out.returncode == 0, out.stderr
-    assert json.loads(out.stdout)["ar"]
+    assert _run_json(env=env)["ar"]
