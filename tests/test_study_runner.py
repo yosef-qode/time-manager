@@ -81,7 +81,13 @@ def test_policy_closes_everything_outside_the_list():
         allowed_apps=("TimeManagerTray.exe",),
     )
     assert sorted(decision.pids_to_close) == [10, 12]
-    assert [p.exe for p in decision.allowed_running] == ["timemanagertray.exe"]
+    # Time Manager's own image is spared whatever the list says - now as a
+    # protected image rather than only because the caller listed it, so a
+    # caller that forgets `always_allowed` cannot close the app and the study
+    # reader he is reading in.
+    assert 11 not in decision.pids_to_close
+    reasons = {p.pid: why for p, why in decision.protected}
+    assert reasons[11] == "protected process"
 
 
 def test_policy_never_touches_system_or_itself():

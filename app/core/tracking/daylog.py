@@ -23,8 +23,8 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime
 
-__all__ = ["DayLog", "Sample", "DaySummary", "summarise",
-           "KIND_APP", "KIND_GAME", "KIND_SITE"]
+__all__ = ["DayLog", "Sample", "DaySummary", "summarise", "is_own_app",
+           "OWN_EXE_NAMES", "KIND_APP", "KIND_GAME", "KIND_SITE"]
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +32,16 @@ log = logging.getLogger(__name__)
 KIND_APP = "app"
 KIND_GAME = "game"
 KIND_SITE = "site"
+
+#: Time Manager's own two images. The window he is looking at and the tray in
+#: the corner are the tool, not something he did: they never count as usage,
+#: neither in the day screen nor in the statistics.
+OWN_EXE_NAMES = frozenset({"timemanager.exe", "timemanagertray.exe"})
+
+
+def is_own_app(name: str) -> bool:
+    """True when this activity row is Time Manager itself."""
+    return str(name or "").strip().lower() in OWN_EXE_NAMES
 
 
 @dataclass(frozen=True)

@@ -1511,7 +1511,11 @@ class Database:
                 (str(day),),
             ).fetchall()
             if rows:
-                return [dict(row) for row in rows]
+                # Time Manager's own window and tray are never usage, not even
+                # in rows recorded before it stopped sampling itself.
+                from app.core.tracking.daylog import is_own_app
+
+                return [dict(row) for row in rows if not is_own_app(row["name"])]
             folded = self._conn.execute(
                 """SELECT day, kind, name, seconds FROM activity_daily
                    WHERE day=? ORDER BY seconds DESC""",
@@ -1646,7 +1650,9 @@ class Database:
                    WHERE day BETWEEN ? AND ?""",
                 (str(first_day), str(last_day)),
             ).fetchall()
-        return [dict(row) for row in rows] + [dict(row) for row in old]
+        from app.core.tracking.daylog import is_own_app
+
+        return [dict(row) for row in rows + old if not is_own_app(row["name"])]
 
     def activity_year_bounds(self) -> tuple[str | None, str | None]:
         """The oldest and newest days with anything recorded, from both stores."""

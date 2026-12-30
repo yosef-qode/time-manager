@@ -189,6 +189,10 @@ class Snapshot:
     #: instead of drawing an empty table.
     study_sessions: list[dict] = field(default_factory=list)
     study_active: dict | None = None
+    #: True when the study section was read successfully. A poll that
+    #: failed says nothing about whether a sitting is running, and the
+    #: reader must not be closed on the strength of a failed read.
+    study_known: bool = True
     study_next: dict | None = None
     study_count: int = 0
     #: True when sittings run as a queue. The sessions screen needs it to know
@@ -1979,6 +1983,7 @@ class AgentService:
                 snap.thread_running = bool(self.monitor.running)
                 snap.last_sleep_gap = stats.last_gap_seconds
 
+            snap.study_known = False
             try:
                 sessions = self.db.list_study_sessions()
                 snap.study_count = len(sessions)
@@ -2022,6 +2027,7 @@ class AgentService:
                                       if state.skipped_at}
                 snap.study_started = {key for key, state in pauses.items()
                                       if state.started_at}
+                snap.study_known = True
             except Exception:  # noqa: BLE001 - a broken plan must not hide status
                 log.debug("Could not read the study sessions.", exc_info=True)
 

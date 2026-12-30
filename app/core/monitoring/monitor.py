@@ -299,11 +299,18 @@ class MonitorLoop:
         try:
             from app.core.detection.known import known_executables_for
             from app.core.tracking.daylog import (
-                KIND_APP, KIND_GAME, KIND_SITE, Sample,
+                KIND_APP, KIND_GAME, KIND_SITE, Sample, is_own_app,
             )
 
             exe = snapshot.foreground_exe()
             sample = None
+            if exe and is_own_app(exe):
+                # Time Manager with the focus is not "where the day went": it
+                # is the tool he is using to look at the day. Nothing is
+                # recorded, so the stretch before it closes and the one after
+                # starts fresh.
+                self._day_log.poll(None, idle_seconds=snapshot.idle_seconds)
+                return
             if exe:
                 domain = ""
                 if self._active_domain_provider is not None:

@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 from app.core.tracking.daylog import KIND_APP, KIND_GAME, KIND_SITE
 from app.core.tracking.history import build_stats
 from app.i18n import tr
+from app.ui.qt.widgets import Glyph
 from app.ui.viewmodel import format_duration
 
 log = logging.getLogger(__name__)
@@ -52,20 +53,39 @@ class _Fact(QFrame):
         self.heading = QLabel("")
         self.heading.setObjectName("CardSub")
         outer.addWidget(self.heading)
+        self.value_row = QHBoxLayout()
+        self.value_row.setContentsMargins(0, 0, 0, 0)
+        self.value_row.setSpacing(6)
+        self.glyph: Glyph | None = None
         self.value = QLabel("")
         self.value.setObjectName("CardTitle")
         self.value.setWordWrap(True)
-        outer.addWidget(self.value)
+        self.value_row.addWidget(self.value, 1)
+        outer.addLayout(self.value_row)
         self.note = QLabel("")
         self.note.setObjectName("Hint")
         self.note.setWordWrap(True)
         outer.addWidget(self.note)
 
-    def set_fact(self, heading: str, value: str, note: str = "") -> None:
+    def set_fact(self, heading: str, value: str, note: str = "",
+                 glyph_text: str = "", icon=None) -> None:
         self.heading.setText(heading)
         self.value.setText(value)
         self.note.setText(note)
         self.note.setVisible(bool(note))
+        # A fact that names an app or a site carries that target's own mark,
+        # the same one the rules show. The initial is the honest fallback for
+        # an executable this machine does not have.
+        if glyph_text:
+            if self.glyph is None:
+                self.glyph = Glyph(glyph_text, size=20)
+                self.value_row.insertWidget(0, self.glyph, 0)
+            self.glyph.set_initial(glyph_text)
+            if icon is not None:
+                self.glyph.set_pixmap(icon)
+            self.glyph.setVisible(True)
+        elif self.glyph is not None:
+            self.glyph.setVisible(False)
 
 
 class StatsPage(QWidget):
@@ -79,13 +99,13 @@ class StatsPage(QWidget):
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(10)
 
-        title = QLabel(tr("stats.title"))
-        title.setObjectName("CardTitle")
-        outer.addWidget(title)
-        caveat = QLabel(tr("stats.caveat"))
-        caveat.setObjectName("Hint")
-        caveat.setWordWrap(True)
-        outer.addWidget(caveat)
+        self.title_label = QLabel(tr("stats.title"))
+        self.title_label.setObjectName("CardTitle")
+        outer.addWidget(self.title_label)
+        self.caveat = QLabel(tr("stats.caveat"))
+        self.caveat.setObjectName("Hint")
+        self.caveat.setWordWrap(True)
+        outer.addWidget(self.caveat)
 
         # The page grows with the window instead of scrolling inside a card:
         # the grid reflows, and a short window scrolls as a whole.
@@ -134,6 +154,30 @@ class StatsPage(QWidget):
         self.refresh()
 
     # ------------------------------------------------------------------ data
+    def retranslate(self) -> None:
+        """The same screen in the language he just picked."""
+        self.title_label.setText(tr("stats.title"))
+        self.caveat.setText(tr("stats.caveat"))
+        self.subjects_title.setText(tr("stats.subjects"))
+        self.study_note.setText(tr("stats.study_note"))
+        self.empty.setText(tr("stats.empty"))
+        self.refresh()
+
+    def set_icon_provider(self, provider) -> None:
+        """`provider(name, kind) -> QPixmap | None`, from the window's cache."""
+        self._icon_for = provider
+        self.refresh()
+
+    def _icon(self, name: str, kind: str):
+        provider = getattr(self, "_icon_for", None)
+        if not callable(provider) or not name:
+            return None
+        try:
+            return provider(name, kind)
+        except Exception:  # noqa: BLE001 - an icon is never worth a screen
+            log.debug("No icon for %s.", name, exc_info=True)
+            return None
+
     def _activity_rows(self) -> list[dict]:
         db = getattr(self._service, "db", None)
         if db is None:
@@ -175,11 +219,15 @@ class StatsPage(QWidget):
             tr("stats.top_app"),
             stats.top_app[0] if stats.top_app else none,
             format_duration(stats.top_app[1]) if stats.top_app else "",
+            glyph_text=stats.top_app[0] if stats.top_app else "",
+            icon=self._icon(stats.top_app[0], KIND_APP) if stats.top_app else None,
         )
         self.facts["top_site"].set_fact(
             tr("stats.top_site"),
             stats.top_site[0] if stats.top_site else none,
             format_duration(stats.top_site[1]) if stats.top_site else "",
+            glyph_text=stats.top_site[0] if stats.top_site else "",
+            icon=self._icon(stats.top_site[0], KIND_SITE) if stats.top_site else None,
         )
         self.facts["average"].set_fact(
             tr("stats.average"),

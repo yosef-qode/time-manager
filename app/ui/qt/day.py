@@ -35,6 +35,7 @@ from app.core.tracking.history import (
 )
 from app.i18n import tr
 from app.ui.qt import theme as theme_module
+from app.ui.qt.widgets import Glyph
 from app.ui.viewmodel import format_duration
 
 log = logging.getLogger(__name__)
@@ -110,10 +111,13 @@ class _Timeline(QWidget):
 class _KindCard(QFrame):
     """One kind's totals: the name, the time, and a bar to compare them."""
 
-    def __init__(self, title: str, parent=None) -> None:
+    def __init__(self, title: str, kind: str = KIND_APP, parent=None) -> None:
         super().__init__(parent)
         self.setObjectName("Card")
         self._title = title
+        self._kind = kind
+        #: `provider(name, kind) -> QPixmap | None`, set by the window.
+        self._icon_for = None
         outer = QVBoxLayout(self)
         outer.setContentsMargins(12, 10, 12, 10)
         outer.setSpacing(6)
@@ -127,6 +131,13 @@ class _KindCard(QFrame):
         self.rows.setSpacing(4)
         outer.addLayout(self.rows)
         outer.addStretch(1)
+
+    def set_icon_provider(self, provider) -> None:
+        self._icon_for = provider
+
+    def retranslate(self, title: str) -> None:
+        self._title = title
+        self.heading.setText(title)
 
     def set_rows(self, title: str, total_seconds: int, items: list[tuple[str, int]]) -> None:
         self.heading.setText(title)
@@ -149,6 +160,20 @@ class _KindCard(QFrame):
             row.setSpacing(2)
             words = QHBoxLayout()
             words.setContentsMargins(0, 0, 0, 0)
+            words.setSpacing(6)
+            # The app's own icon, the same one the rules show; the initial
+            # stays when the executable cannot be found on this machine.
+            glyph = Glyph(name, size=18)
+            found = None
+            if callable(self._icon_for):
+                try:
+                    found = self._icon_for(name, self._kind)
+                except Exception:  # noqa: BLE001 - an icon is never worth a screen
+                    log.debug("No icon for %s.", name, exc_info=True)
+                    found = None
+            if found is not None:
+                glyph.set_pixmap(found)
+            words.addWidget(glyph, 0)
             label = QLabel(name)
             label.setWordWrap(True)
             value = QLabel(format_duration(seconds))
@@ -345,7 +370,7 @@ class DayPage(QWidget):
         cards.setSpacing(10)
         self.cards = {}
         for kind in _KINDS:
-            card = _KindCard(tr(_KIND_KEYS[kind]))
+            card = _KindCard(tr(_KIND_KEYS[kind]), kind)
             self.cards[kind] = card
             cards.addWidget(card, 1)
         day_layout.addLayout(cards)
@@ -413,6 +438,31 @@ class DayPage(QWidget):
         self.refresh()
 
     # ------------------------------------------------------------------ data
+    def retranslate(self) -> None:
+        """The same screen in the language he just picked.
+
+        The day screen and the stats screen were the two the language switch
+        never touched: their headings stayed in the old language until the app
+        was restarted.
+        """
+        self.title.setText(tr("day.title"))
+        for name, button in self.range_buttons.items():
+            button.setText(tr(f"day.range_{name}"))
+        self.clear_button.setText(tr("day.clear"))
+        self.subtitle.setText(tr("day.subtitle"))
+        self.timeline_title.setText(tr("day.timeline"))
+        self.gap_note.setText(tr("day.gap_note"))
+        self.empty.setText(tr("day.empty"))
+        for kind, card in self.cards.items():
+            card.retranslate(tr(_KIND_KEYS[kind]))
+        self.refresh()
+
+    def set_icon_provider(self, provider) -> None:
+        """`provider(name, kind) -> QPixmap | None`, from the window's cache."""
+        for card in self.cards.values():
+            card.set_icon_provider(provider)
+        self.refresh()
+
     def set_range(self, name: str) -> None:
         if name not in self.RANGES:
             return

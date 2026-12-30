@@ -38,6 +38,11 @@ PROTECTED_EXES: frozenset[str] = frozenset({
     "taskhostw.exe", "ctfmon.exe", "fontdrvhost.exe", "audiodg.exe",
     "wudfhost.exe", "searchindexer.exe", "securityhealthservice.exe",
     "spoolsv.exe", "conhost.exe", "runtimebroker.exe",
+    # Time Manager's own two images. The policies protect the running pid and
+    # pass the app's names as `always_allowed`, but a caller that forgets that
+    # argument must still not be able to close the app - and with it the study
+    # reader he is reading in - on the way past. The way back stays open.
+    "timemanager.exe", "timemanagertray.exe",
 })
 
 _EXE_SUFFIXES = (".exe", ".com", ".bat", ".cmd", ".scr")

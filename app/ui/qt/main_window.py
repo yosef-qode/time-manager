@@ -32,6 +32,7 @@ from app import __version__
 from app.core import update
 from app.core.pause import MAX_PAUSE_MINUTES
 from app.core.scheduling.schedule_import import parse_schedule_document, plan_import
+from app.core.tracking.daylog import KIND_SITE
 from app.i18n import tr
 from app.service import AgentService
 from app.ui import viewmodel
@@ -477,6 +478,11 @@ class MainWindow(QMainWindow):
         self._icon_timer.start(600)
         self._exe_paths: dict[str, str] = {}
         self._exe_paths_at = 0.0
+        # The day and stats screens name the same apps and sites the rules do,
+        # so they ask the same cache for the same icon instead of drawing a
+        # name where the rest of the app draws the app's own mark.
+        self.day_page.set_icon_provider(self.icon_for_name)
+        self.stats_page.set_icon_provider(self.icon_for_name)
         self._empty: EmptyState | None = None
 
         # The face he chose, applied before anything is shown, so the window
@@ -566,11 +572,13 @@ class MainWindow(QMainWindow):
         self.nav_rules.setChecked(page == "rules")
         self.nav_settings.setChecked(page == "settings")
         if page == "day":
-            self.day_page.refresh()
+            # The page comes to the front first: a screen whose read fails must
+            # not be a nav item that does nothing.
             self.pages.setCurrentWidget(self.day_page)
+            self._refresh_page(self.day_page, "the day screen")
         elif page == "stats":
-            self.stats_page.refresh()
             self.pages.setCurrentWidget(self.stats_page)
+            self._refresh_page(self.stats_page, "the stats screen")
         elif page == "sessions":
             self.pages.setCurrentWidget(self.sessions)
         elif page == "reports":
@@ -591,6 +599,20 @@ class MainWindow(QMainWindow):
             self.settings_page.refresh_link_state()
         else:
             self.scroll.ensureWidgetVisible(self.rules_title_widget(), 0, 0)
+
+    @staticmethod
+    def _refresh_page(page, what: str) -> None:
+        """Refresh a screen, but never let its failure be a dead nav item.
+
+        A screen whose read raised used to raise inside the button's slot: Qt
+        logs the traceback to a console a windowed build does not have, the
+        page never reached the front, and the button read as doing nothing at
+        all. The screen opens regardless; it shows its own state.
+        """
+        try:
+            page.refresh()
+        except Exception:  # noqa: BLE001 - a broken read is not a dead button
+            log.warning("Could not refresh %s.", what, exc_info=True)
 
     def refresh_reports(self) -> None:
         """Rebuild the reports screen from stored history."""
@@ -707,6 +729,13 @@ class MainWindow(QMainWindow):
         active = getattr(snapshot, "study_active", None)
         self._sync_waiting_prompt(active)
         if not isinstance(active, dict):
+            if not getattr(snapshot, "study_known", True):
+                # The status poll could not read the plan at all. That is not
+                # the sitting ending, and the reader is not the poll's to
+                # close: it stays exactly as it is until a poll that knows
+                # says otherwise. Closing it here is what made the reader
+                # vanish in the middle of a sitting.
+                return
             if self._study_window is not None:
                 self._study_window.close()
                 self._study_window = None
@@ -1333,6 +1362,8 @@ class MainWindow(QMainWindow):
         self.theme_button.setToolTip(tr("set.group_appearance"))
         self.reports.retranslate()
         self.sessions.retranslate()
+        self.day_page.retranslate()
+        self.stats_page.retranslate()
         if self._block_surface is not None:
             self._block_surface.retranslate()
 
@@ -1441,6 +1472,38 @@ class MainWindow(QMainWindow):
             else:
                 self._rule_pixmaps.pop(row.rule_id, None)
 
+    def icon_for_name(self, name: str, kind: str = "app"):
+        """The target's own icon for a name on the day and stats screens.
+
+        The same cache the rules use, keyed the same way, so an app that
+        already shows its icon on the dashboard shows it here without a second
+        read. A site's icon is asked for once, from the site itself, on a
+        worker thread; the screen repaints when it lands.
+        """
+        text = (name or "").strip()
+        if not text:
+            return None
+        if kind == KIND_SITE:
+            key = f"web:{text.lower()}"
+            cached = self.icons.get(key)
+            if cached is None:
+                self.favicons.request(key, text.lower())
+            return cached
+        path = resolve_executable(text)
+        if not path:
+            now = time.monotonic()
+            if now - self._exe_paths_at > 30.0:
+                self._exe_paths = running_executable_paths()
+                self._exe_paths_at = now
+            path = resolve_executable(text, self._exe_paths)
+        if not path:
+            return None
+        key = executable_icon_key(path, text)
+        cached = self.icons.get(key)
+        if cached is not None:
+            return cached
+        return self.icons.store_executable(key, path)
+
     def icon_for_rule(self, rule_id: int):
         """The rule's icon if one is known, for the reports and the tray."""
         return self._rule_pixmaps.get(rule_id)
@@ -1463,6 +1526,8 @@ class MainWindow(QMainWindow):
             changed = True
         if changed:
             self.refresh()
+            self._refresh_page(self.day_page, "the day screen")
+            self._refresh_page(self.stats_page, "the stats screen")
 
     def wait_for_icons(self, timeout: float = 8.0) -> None:
         """Let pending favicon fetches finish (screenshots only, never the UI)."""
