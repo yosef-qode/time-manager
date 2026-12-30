@@ -201,19 +201,35 @@ def _feed(**extra):
     return payload
 
 
-def test_notes_come_back_one_item_per_line():
-    info = update.parse_feed(_feed(notes=["first thing", "  second thing  "]))
-    assert info.notes == ("first thing", "second thing")
+def test_notes_carry_both_languages():
+    info = update.parse_feed(_feed(notes={"ar": ["أول", "  تاني  "],
+                                         "en": ["first thing"]}))
+    assert info.notes_ar == ("أول", "تاني")
+    assert info.notes_en == ("first thing",)
 
 
-def test_notes_accept_a_string_and_strip_their_own_bullets():
-    info = update.parse_feed(_feed(notes="- first thing\n- second thing"))
-    assert info.notes == ("first thing", "second thing")
+def test_the_older_one_list_feed_is_read_as_arabic():
+    """The feed was Arabic-only before it was bilingual."""
+    info = update.parse_feed(_feed(notes=["- أول\n- تاني"]))
+    assert info.notes_ar == ("أول", "تاني")
+    assert info.notes_en == ()
+
+
+def test_notes_for_picks_the_language_and_falls_back_to_the_other():
+    both = update.parse_feed(_feed(notes={"ar": ["أول"], "en": ["first"]}))
+    assert both.notes_for("ar") == ("أول",)
+    assert both.notes_for("ar-EG") == ("أول",)
+    assert both.notes_for("en") == ("first",)
+    # A release with one language written still has something to say.
+    arabic_only = update.parse_feed(_feed(notes={"ar": ["أول"]}))
+    assert arabic_only.notes_for("en") == ("أول",)
+    english_only = update.parse_feed(_feed(notes={"en": ["first"]}))
+    assert english_only.notes_for("ar") == ("first",)
 
 
 def test_a_feed_without_notes_is_not_an_error():
     """Every build published before now has no notes at all."""
-    assert update.parse_feed(_feed()).notes == ()
-    assert update.parse_feed(_feed(notes=None)).notes == ()
-    assert update.parse_feed(_feed(notes={"unexpected": "shape"})).notes == ()
-    assert update.parse_feed(_feed(notes=[1, "", "  "])).notes == ()
+    for value in (None, {"unexpected": "shape"}, [1, "", "  "], 7, ""):
+        info = update.parse_feed(_feed(notes=value))
+        assert info.notes_ar == () and info.notes_en == (), value
+    assert update.parse_feed(_feed()).notes_ar == ()

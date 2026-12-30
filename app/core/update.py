@@ -76,9 +76,22 @@ class ReleaseInfo:
     size: int = 0
     commit: str = ""
     built: str = ""
-    #: What changed in this build, one line per item. Empty when the feed says
-    #: nothing: the card then says so instead of inventing a summary.
-    notes: tuple[str, ...] = ()
+    #: What changed in this build, one line per item, per language. Empty when
+    #: the feed says nothing: the card then says so instead of inventing a
+    #: summary. Two fields rather than a dict because this is a frozen record
+    #: read from a JSON feed, and a missing key must not be an error.
+    notes_ar: tuple[str, ...] = ()
+    notes_en: tuple[str, ...] = ()
+
+    def notes_for(self, language: object) -> tuple[str, ...]:
+        """The notes in `language`, falling back to the other one.
+
+        A release whose English section was never written still has something
+        to say, and saying it in the wrong language beats saying nothing.
+        """
+        arabic = str(language or "").lower().startswith("ar")
+        primary = self.notes_ar if arabic else self.notes_en
+        return primary or (self.notes_en if arabic else self.notes_ar)
 
 
 def parse_version(text: object) -> tuple[int, int, int] | None:
@@ -100,25 +113,36 @@ def is_newer(remote: object, local: object) -> bool:
     return remote_parts > local_parts
 
 
-def parse_notes(value: object) -> tuple[str, ...]:
-    """The feed's `notes` as clean one-line items; anything else is nothing.
-
-    Older feeds have no `notes` at all and newer ones may change shape, so this
-    never raises: an app that refuses a feed over a cosmetic field would stop
-    updating over a cosmetic field.
-    """
+def _clean_notes(value: object) -> tuple[str, ...]:
     if isinstance(value, str):
-        value = value.splitlines()
+        value = [value]
     if not isinstance(value, (list, tuple)):
         return ()
     items: list[str] = []
     for entry in value:
         if not isinstance(entry, str):
             continue
-        text = entry.strip().lstrip("-\u2022*\u00b7").strip()
-        if text:
-            items.append(text)
+        # One entry may itself be several lines: the feed used to be built from
+        # a block of text, and splitting only the outer string lost that.
+        for line in entry.splitlines():
+            text = line.strip().lstrip("-\u2022*\u00b7").strip()
+            if text:
+                items.append(text)
     return tuple(items)
+
+
+def parse_notes(value: object) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The feed's `notes` as (arabic, english) clean one-line items.
+
+    The current shape is `{"ar": [...], "en": [...]}`. The older shape was one
+    plain list, which was Arabic, so it is read as Arabic and the English side
+    falls back to it. Anything else - a number, a nested object, a language
+    nobody speaks - is nothing at all: an app that refused a whole feed over a
+    cosmetic field would stop updating over a cosmetic field.
+    """
+    if isinstance(value, dict):
+        return _clean_notes(value.get("ar")), _clean_notes(value.get("en"))
+    return _clean_notes(value), ()
 
 
 def parse_feed(payload: object) -> ReleaseInfo:
@@ -137,6 +161,7 @@ def parse_feed(payload: object) -> ReleaseInfo:
     size = payload.get("size")
     if not isinstance(size, int) or size < 0:
         size = 0
+    arabic_notes, english_notes = parse_notes(payload.get("notes"))
     return ReleaseInfo(
         version=str(version),
         sha256=digest.lower(),
@@ -144,7 +169,8 @@ def parse_feed(payload: object) -> ReleaseInfo:
         size=size,
         commit=str(payload.get("commit") or ""),
         built=str(payload.get("built") or ""),
-        notes=parse_notes(payload.get("notes")),
+        notes_ar=arabic_notes,
+        notes_en=english_notes,
     )
 
 

@@ -1,10 +1,12 @@
 """The notes the build publishes into version.json.
 
-The app shows these under «إيه الجديد», so the one thing this must never do is
-invent one: a version with nothing written down yields an empty list.
+The app shows these under «إيه الجديد» / "What is new", in the app's own
+language, so the one thing this must never do is invent one: a version with
+nothing written down yields empty lists and the app says so.
 """
 
 from pathlib import Path
+import json
 import subprocess
 import sys
 
@@ -17,17 +19,28 @@ Intro paragraph that is not a note.
 
 ## Unreleased
 
+### العربية
+
+- not shipped yet
+
+### English
+
 - a thing not shipped yet
 
 ## 1.8.29
 
+### العربية
+
 - first note
 - second note
-  with a wrapped line
+
+### English
+
+- first note in english
 
 ## 1.8.28
 
-- older note
+- older note, from before the file was bilingual
 """
 
 
@@ -40,34 +53,46 @@ def _notes(version, text=CHANGELOG):
     return release_notes.notes_for(text, version)
 
 
-def test_the_section_for_the_version_is_what_comes_back():
-    assert _notes("1.8.29") == ["first note", "second note"]
+def test_both_languages_come_back_for_the_version():
+    notes = _notes("1.8.29")
+    assert notes["ar"] == ["first note", "second note"]
+    assert notes["en"] == ["first note in english"]
 
 
 def test_a_leading_v_is_accepted():
-    assert _notes("v1.8.28") == ["older note"]
+    assert _notes("v1.8.29")["en"] == ["first note in english"]
 
 
 def test_a_version_with_no_section_falls_back_to_unreleased():
-    assert _notes("1.9.0") == ["a thing not shipped yet"]
+    notes = _notes("1.9.0")
+    assert notes["ar"] == ["not shipped yet"]
+    assert notes["en"] == ["a thing not shipped yet"]
 
 
-def test_nothing_written_down_is_an_empty_list_not_an_error():
-    assert _notes("1.8.29", "# Changelog\n\n## 1.8.29\n\nNo bullets here.\n") == []
+def test_bullets_from_before_the_file_was_bilingual_read_as_arabic():
+    notes = _notes("1.8.28")
+    assert notes["ar"] == ["older note, from before the file was bilingual"]
+    assert notes["en"] == []
 
 
-def test_the_command_line_prints_json_for_the_build():
+def test_nothing_written_down_is_empty_lists_not_an_error():
+    assert _notes("1.8.29", "# Changelog\n\n## 1.8.29\n\nNothing here.\n") == {
+        "ar": [], "en": []}
+
+
+def test_the_command_line_prints_both_languages_as_json():
     """The build pipes this straight into dist/release-notes.json."""
-    import json
-
     out = subprocess.run([sys.executable, str(SCRIPT), "1.8.29", "--json"],
                          capture_output=True, text=True, check=True)
     parsed = json.loads(out.stdout)
-    assert isinstance(parsed, list) and parsed
-    assert parsed[0] == _notes(
-        "1.8.29", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))[0]
+    assert set(parsed) == {"ar", "en"}
+    repo = _notes("1.8.29", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+    assert parsed["ar"] == repo["ar"] and parsed["en"] == repo["en"]
 
 
-def test_the_repository_changelog_has_notes_for_the_next_build():
-    """The feed's notes for the next release must not be empty by accident."""
-    assert _notes("0.0.0", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+def test_the_repository_changelog_is_bilingual_for_the_version_being_built():
+    """A release that ships one language by accident is a silent regression."""
+    from app import __version__
+
+    notes = _notes(__version__, (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+    assert notes["ar"] and notes["en"]

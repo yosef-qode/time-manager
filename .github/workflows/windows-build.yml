@@ -143,10 +143,13 @@ jobs:
           $tag = "v$version"
           Write-Host "Publishing $($zip.Name) as release $tag"
           $notesFile = Get-ChildItem dist -Recurse -Filter release-notes.json | Select-Object -First 1
+          $notesObj = $null
+          if ($notesFile) { $notesObj = Get-Content $notesFile.FullName -Raw | ConvertFrom-Json }
+          # The release page is written in English; the app picks its own
+          # language out of version.json, which carries both.
           $items = @()
-          if ($notesFile) {
-            $items = @(Get-Content $notesFile.FullName -Raw | ConvertFrom-Json | Where-Object { $_ })
-          }
+          if ($notesObj -and $notesObj.en) { $items = @($notesObj.en) }
+          elseif ($notesObj -and $notesObj.ar) { $items = @($notesObj.ar) }
           $notes = "Unsigned portable Windows build of Time Manager $version, built by GitHub Actions from commit ${{ github.sha }}. Unzip it anywhere and run TimeManagerTray.exe. Windows SmartScreen warns because the build is not code-signed: choose More info, then Run anyway."
           if ($items.Count -gt 0) {
             $notes = ((@($items | ForEach-Object { "- $_" }) -join "`n") + "`n`n" + $notes)
@@ -180,9 +183,11 @@ jobs:
           # What changed, straight from CHANGELOG.md: the app shows these lines
           # under «إيه الجديد» so a version can be judged before it is taken.
           $notesFile = Get-ChildItem dist -Recurse -Filter release-notes.json | Select-Object -First 1
-          $items = @()
+          $notesObj = [ordered]@{ ar = @(); en = @() }
           if ($notesFile) {
-            $items = @(Get-Content $notesFile.FullName -Raw | ConvertFrom-Json | Where-Object { $_ })
+            $parsed = Get-Content $notesFile.FullName -Raw | ConvertFrom-Json
+            if ($parsed.ar) { $notesObj.ar = @($parsed.ar) }
+            if ($parsed.en) { $notesObj.en = @($parsed.en) }
           }
           $info = [ordered]@{
             version   = $version
@@ -191,7 +196,7 @@ jobs:
             size      = (Get-Item "dist\$asset").Length
             commit    = "${{ github.sha }}"
             built     = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-            notes     = $items
+            notes     = $notesObj
             notes_url = "https://github.com/${{ github.repository }}/releases/tag/v$version"
           }
           $info | ConvertTo-Json | Set-Content -Path "dist\version.json" -Encoding utf8

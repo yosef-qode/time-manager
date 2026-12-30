@@ -40,6 +40,28 @@ _user32: Any = None
 _kernel32: Any = None
 
 
+class _LASTINPUTINFO(ctypes.Structure):
+    """`GetLastInputInfo`'s argument.
+
+    Defined here on purpose: `ctypes.wintypes` does not have LASTINPUTINFO, and
+    reaching for one there raised AttributeError inside `idle_seconds`, which the
+    guard below swallowed. The result was that idle time was reported as
+    "unknown" on every Windows machine, the study machine never saw anyone leave
+    the desk, and a sitting kept counting with an empty chair in front of it.
+    """
+
+    _fields_ = [("cbSize", wt.UINT), ("dwTime", wt.DWORD)]
+
+
+#: The last-input stamp and GetTickCount are 32-bit and wrap every 49.7 days.
+_TICK_MASK = 0xFFFFFFFF
+
+
+def _idle_seconds_from(tick: int, last_input: int) -> float:
+    """Seconds between the last input and now, correct across the 32-bit wrap."""
+    return ((int(tick) - int(last_input)) & _TICK_MASK) / 1000.0
+
+
 def is_windows() -> bool:
     return IS_WINDOWS
 
@@ -64,7 +86,7 @@ def _u32() -> Any:
         u.EnumWindows.restype = wt.BOOL
         u.EnumWindows.argtypes = [ctypes.c_void_p, wt.LPARAM]
         u.GetLastInputInfo.restype = wt.BOOL
-        u.GetLastInputInfo.argtypes = [ctypes.c_void_p]
+        u.GetLastInputInfo.argtypes = [ctypes.POINTER(_LASTINPUTINFO)]
         # Declared explicitly: an HWND passed to an undeclared function is
         # marshalled as a C int, which truncates it on 64-bit Windows, so the
         # call fails and the title comes back empty on every real machine.
@@ -159,13 +181,14 @@ def idle_seconds() -> float | None:
     if not IS_WINDOWS:
         return None
     try:
-        info = wt.LASTINPUTINFO()
+        info = _LASTINPUTINFO()
         info.cbSize = ctypes.sizeof(info)
         if not _u32().GetLastInputInfo(ctypes.byref(info)):
             return None
-        tick = int(_k32().GetTickCount64())
-        # dwTime wraps every 49.7 days; mask to 32 bits before comparing.
-        return max(0, tick - int(info.dwTime)) / 1000.0
+        # Both counters are 32-bit and wrap every 49.7 days, so the difference
+        # is taken in 32-bit space: a machine left on for two months must not
+        # report two months of idle the moment it is touched.
+        return _idle_seconds_from(int(_k32().GetTickCount64()), int(info.dwTime))
     except Exception:  # noqa: BLE001
         log.debug("GetLastInputInfo failed.", exc_info=True)
         return None

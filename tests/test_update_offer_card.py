@@ -33,10 +33,11 @@ def window(qapp, tmp_path):
     service.stop()
 
 
-def _info(version="9.9.9", notes=()):
+def _info(version="9.9.9", notes_ar=(), notes_en=()):
     from app.core.update import ReleaseInfo
     return ReleaseInfo(version=version, url="https://example.invalid/x.zip",
-                       sha256="0" * 64, size=1, notes=tuple(notes))
+                       sha256="0" * 64, size=1,
+                       notes_ar=tuple(notes_ar), notes_en=tuple(notes_en))
 
 
 def test_the_card_sits_under_each_screen_own_header(window):
@@ -81,7 +82,7 @@ def test_a_check_he_pressed_asks_again_after_later(window):
 
 
 def test_whats_new_shows_the_release_notes(window):
-    window._show_update_offer(_info(notes=("first thing", "second thing")))
+    window._show_update_offer(_info(notes_en=("first thing", "second thing")))
     assert window.update_notes.isHidden()
     assert window.update_whats_new.isHidden() is False
 
@@ -99,9 +100,30 @@ def test_a_feed_with_no_notes_says_so_instead_of_inventing_one(window):
     assert window.update_notes.text() == tr("update.notes_missing")
 
 
+def test_the_notes_follow_the_app_language(window):
+    """Both languages are in the feed; the card shows the one being read."""
+    from app import i18n
+
+    before = i18n.current_language()
+    try:
+        window._show_update_offer(_info(notes_ar=("عربي واحد",),
+                                        notes_en=("english one",)))
+        window.update_whats_new.setChecked(True)
+        i18n.set_language("ar")
+        window.retranslate_ui()
+        assert "عربي واحد" in window.update_notes.text()
+        i18n.set_language("en")
+        window.retranslate_ui()
+        assert "english one" in window.update_notes.text()
+        assert "عربي واحد" not in window.update_notes.text()
+    finally:
+        i18n.set_language(before)
+        window.retranslate_ui()
+
+
 def test_the_notes_belong_to_the_offer_not_to_a_download(window):
     """A download in flight is not the moment to re-read what changed."""
-    window._show_update_offer(_info(notes=("first thing",)))
+    window._show_update_offer(_info(notes_en=("first thing",)))
     window.update_whats_new.setChecked(True)
     window._update_state = "busy"
     window._render_update_state()

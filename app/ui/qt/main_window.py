@@ -1291,8 +1291,18 @@ class MainWindow(QMainWindow):
         self._render_update_state()
 
     def _notes_text(self) -> str:
-        """The release's own notes, one item per line; never a made-up summary."""
-        notes = tuple(getattr(self._pending_update, "notes", ()) or ())
+        """The release's own notes in the app's language, one item per line.
+
+        Never a made-up summary: a version with nothing written down says so.
+        The feed carries both languages, so switching language re-reads the
+        card rather than leaving the other language's bullets on screen.
+        """
+        from app.i18n import current_language
+
+        notes = ()
+        reader = getattr(self._pending_update, "notes_for", None)
+        if callable(reader):
+            notes = tuple(reader(current_language()) or ())
         if not notes:
             return tr("update.notes_missing")
         return "\n".join(f"\u2022 {line}" for line in notes)
@@ -1377,6 +1387,10 @@ class MainWindow(QMainWindow):
             # is not the moment to re-read them.
             self.update_whats_new.setChecked(False)
             self.update_notes.setVisible(False)
+        elif not self.update_notes.isHidden():
+            # A language switch while the notes are open re-reads them in the
+            # new language instead of leaving the old one on screen.
+            self.update_notes.setText(self._notes_text())
         shown = state in ("offer", "busy", "ready", "failed")
         if shown:
             self._place_update_card()
