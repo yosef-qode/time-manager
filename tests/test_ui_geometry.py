@@ -263,6 +263,29 @@ def test_rule_titles_line_up_whatever_their_status_chip_says(qapp):
         qapp.processEvents()
         xs = [card.title.mapTo(card, card.title.rect().topLeft()).x() for card in cards]
         assert xs[0] == xs[1], f"titles start at different x positions: {xs}"
+
+        # The chip really is on the title's line, not merely beside it in the
+        # layout: a card whose chip dropped to its own row would line the
+        # titles up and still look wrong.
+        for card in cards:
+            title_y = card.title.mapTo(card, card.title.rect().topLeft()).y()
+            chip_y = card.state_chip.mapTo(card, card.state_chip.rect().topLeft()).y()
+            assert abs(title_y - chip_y) <= 6, (title_y, chip_y)
+
+        # And the same in Arabic, where the row is read the other way round.
+        from PySide6.QtCore import Qt as _Qt
+
+        for card in cards:
+            card.setLayoutDirection(_Qt.LayoutDirection.RightToLeft)
+        qapp.processEvents()
+        for card in cards:
+            card.updateGeometry()
+        qapp.processEvents()
+        # In Arabic a label hugs its text from the right edge, so it is the
+        # right edge that has to line up - the same promise, read the other way.
+        edges = [card.title.mapTo(card, card.title.rect().topRight()).x()
+                 for card in cards]
+        assert edges[0] == edges[1], f"titles end at different x in RTL: {edges}"
     finally:
         for card in cards:
             card.close()
