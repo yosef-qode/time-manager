@@ -381,17 +381,22 @@ class RuleCard(QFrame):
         outer.setContentsMargins(16, 14, 16, 14)
         outer.setSpacing(14)
 
-        # The mockup's row, read in the direction the app is running: the
-        # status chip first, then what the rule limits with its description
-        # under it, then the bar with the minutes left beside it, and the
-        # app's own icon at the far edge.
-        self.state_chip = Chip(row.state_text, row.state_role)
-        outer.addWidget(self.state_chip, 0, Qt.AlignTop)
-
+        # The row, read in the direction the app is running: what the rule
+        # limits, its status chip on the same line, the description under it,
+        # then the bar with the minutes left beside it, and the app's own icon
+        # at the far edge. The chip sits beside the title rather than in a
+        # column of its own, because a column takes a different width on each
+        # card and pushed every title to a different x position.
         body = QVBoxLayout()
         body.setSpacing(7)
+        heading = QHBoxLayout()
+        heading.setSpacing(10)
         self.title = label(row.title or row.name, "CardTitle")
-        body.addWidget(self.title)
+        heading.addWidget(self.title, 0, Qt.AlignVCenter)
+        self.state_chip = Chip(row.state_text, row.state_role)
+        heading.addWidget(self.state_chip, 0, Qt.AlignVCenter)
+        heading.addStretch(1)
+        body.addLayout(heading)
 
         self.subtitle = label(row.subtitle, "CardSub")
         body.addWidget(self.subtitle)
