@@ -227,3 +227,44 @@ def test_the_block_surface_covers_the_usable_area(qapp):
     available = surface.screen().availableGeometry()
     assert surface.geometry() == available
     surface.hide()
+
+
+def test_rule_titles_line_up_whatever_their_status_chip_says(qapp):
+    """Every card's title starts at the same x, whatever its chip says.
+
+    The chip used to sit in a column of its own, so a long chip pushed its
+    title right and the titles of a list stepped across the card. The chip now
+    shares the title's line, which keeps the title column fixed.
+    """
+    from app.core.types import Action, Mode, RuleState, RuleType
+    from app.core.rules.models import Rule
+    from app.ui.qt.widgets import RuleCard
+    from app.ui.viewmodel import rule_rows
+
+    def row(name, state):
+        rule = Rule(id=1, name=name, type=RuleType.APPLICATION, target=f"{name}.exe",
+                    executable=f"{name}.exe", daily_limit_seconds=600,
+                    action=Action.CLOSE, mode=Mode.NORMAL)
+        snap = type("S", (), {"rules": [type("R", (), {
+            "rule": rule, "state": state, "used_seconds": 0, "remaining_today": 600,
+            "session_seconds": 0, "used_ratio": 0.0})()],
+            "paused": False, "pause_exempt_rules": []})()
+        return rule_rows(snap)[0]
+
+    cards = [RuleCard(row("a", RuleState.NORMAL)),
+             RuleCard(row("bb", RuleState.WAITING_FOR_SESSION_END))]
+    try:
+        for card in cards:
+            card.resize(640, 160)
+            card.show()
+        qapp.processEvents()
+        for card in cards:
+            card.updateGeometry()
+        qapp.processEvents()
+        xs = [card.title.mapTo(card, card.title.rect().topLeft()).x() for card in cards]
+        assert xs[0] == xs[1], f"titles start at different x positions: {xs}"
+    finally:
+        for card in cards:
+            card.close()
+            card.deleteLater()
+        qapp.processEvents()
