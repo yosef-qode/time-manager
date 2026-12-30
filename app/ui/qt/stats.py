@@ -28,6 +28,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.core.tracking.categories import (
+    CATEGORIES, CATEGORY_KEYS, categories_of, classify,
+)
 from app.core.tracking.daylog import KIND_APP, KIND_GAME, KIND_SITE
 from app.core.tracking.history import build_stats
 from app.i18n import tr
@@ -129,6 +132,17 @@ class StatsPage(QWidget):
             grid.addWidget(fact, index // 3, index % 3)
         self._body.addLayout(grid)
 
+        self.categories_title = QLabel(tr("stats.categories"))
+        self.categories_title.setObjectName("SectionTitle")
+        self._body.addWidget(self.categories_title)
+        self.categories_box = QVBoxLayout()
+        self.categories_box.setSpacing(6)
+        self._body.addLayout(self.categories_box)
+        self.categories_note = QLabel(tr("stats.categories_note"))
+        self.categories_note.setObjectName("Hint")
+        self.categories_note.setWordWrap(True)
+        self._body.addWidget(self.categories_note)
+
         self.subjects_title = QLabel(tr("stats.subjects"))
         self.subjects_title.setObjectName("SectionTitle")
         self._body.addWidget(self.subjects_title)
@@ -158,6 +172,8 @@ class StatsPage(QWidget):
         """The same screen in the language he just picked."""
         self.title_label.setText(tr("stats.title"))
         self.caveat.setText(tr("stats.caveat"))
+        self.categories_title.setText(tr("stats.categories"))
+        self.categories_note.setText(tr("stats.categories_note"))
         self.subjects_title.setText(tr("stats.subjects"))
         self.study_note.setText(tr("stats.study_note"))
         self.empty.setText(tr("stats.empty"))
@@ -177,6 +193,36 @@ class StatsPage(QWidget):
         except Exception:  # noqa: BLE001 - an icon is never worth a screen
             log.debug("No icon for %s.", name, exc_info=True)
             return None
+
+    def _add_bar_row(self, layout, name: str, seconds: int, longest: int) -> None:
+        """One measured line: a name, its time, and a bar to compare it."""
+        from app.ui.qt import theme as theme_module
+
+        line = QWidget()
+        row = QVBoxLayout(line)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(2)
+        words = QHBoxLayout()
+        words.setContentsMargins(0, 0, 0, 0)
+        name_label = QLabel(name)
+        value = QLabel(format_duration(seconds))
+        value.setObjectName("CardSub")
+        value.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        words.addWidget(name_label, 1)
+        words.addWidget(value, 0)
+        row.addLayout(words)
+        tokens = theme_module.active()
+        share = max(0.02, seconds / longest) if longest else 0.02
+        bar = QFrame()
+        bar.setFixedHeight(5)
+        bar.setStyleSheet(
+            "border-radius: 2px; background: qlineargradient("
+            f"x1:0, y1:0, x2:1, y2:0, stop:0 {tokens.accent}, "
+            f"stop:{share:.3f} {tokens.accent}, "
+            f"stop:{share:.3f} {tokens.surface_alt}, stop:1 {tokens.surface_alt});"
+        )
+        row.addWidget(bar)
+        layout.addWidget(line)
 
     def _activity_rows(self) -> list[dict]:
         db = getattr(self._service, "db", None)
@@ -268,6 +314,37 @@ class StatsPage(QWidget):
                last_week=format_duration(last_week)),
             direction,
         )
+
+        # Time by category, over the same rows the facts above were read from.
+        rows = self._activity_rows()
+        overrides = {}
+        games = frozenset()
+        for reader, setter in (("category_overrides", "overrides"),
+                               ("own_game_executables", "games")):
+            found = getattr(self._service, reader, None)
+            if callable(found):
+                try:
+                    value = found()
+                except Exception:  # noqa: BLE001
+                    value = None
+                if setter == "overrides":
+                    overrides = value or {}
+                else:
+                    games = value or frozenset()
+        by_category = categories_of(rows, overrides=overrides, own_games=games)
+        while self.categories_box.count():
+            item = self.categories_box.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        shown = [(category, by_category[category]) for category in CATEGORIES
+                 if by_category.get(category)]
+        longest_category = max((seconds for _, seconds in shown), default=0)
+        for category, seconds in shown:
+            self._add_bar_row(self.categories_box, tr(CATEGORY_KEYS[category]),
+                              seconds, longest_category)
+        self.categories_title.setVisible(bool(shown))
+        self.categories_note.setVisible(bool(shown))
 
         while self.subjects_box.count():
             item = self.subjects_box.takeAt(0)

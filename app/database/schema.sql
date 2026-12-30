@@ -238,3 +238,13 @@ CREATE TABLE IF NOT EXISTS study_pauses (
     paused_since   TEXT NULL,
     updated_at     TEXT NOT NULL
 );
+
+-- v21 (categories): what he said a thing is, when the bundled classification
+-- got it wrong. Keyed the way the day screen names the target - `app:<exe>` or
+-- `site:<domain>` - so a correction covers every row that ever mentions it,
+-- past and future. Empty means "use the bundled lists".
+CREATE TABLE IF NOT EXISTS category_overrides (
+    key        TEXT PRIMARY KEY,
+    category   TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);

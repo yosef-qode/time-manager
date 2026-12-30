@@ -10,7 +10,10 @@ under their own licences, and this file records which is which.
 - Licence: **MIT**
 - Used for: `category-games`, `category-social-media-!cn`,
   `category-social-media-cn`, `category-communication`, `category-media`,
-  flattened through their `include:` chains at build time.
+  `category-dev`, and the service files `youtube`, `netflix`, `twitch`,
+  `tiktok` and `github` (v2fly keeps the big services as their own files rather
+  than folding them into the category lists). All flattened through their
+  `include:` chains at build time.
 
 The MIT licence permits redistribution inside this application. The upstream
 copyright notice follows.

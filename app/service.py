@@ -1574,6 +1574,56 @@ class AgentService:
             return False
         return self.study.resume_manually()
 
+    # ------------------------------------------------------------- categories
+    def category_overrides(self) -> dict[str, str]:
+        """What he corrected by hand, as `app:<exe>` / `site:<domain>` -> category."""
+        if self.db is None:
+            return {}
+        try:
+            return self.db.list_category_overrides()
+        except Exception:  # noqa: BLE001 - a screen must still open
+            log.warning("Could not read the category corrections.", exc_info=True)
+            return {}
+
+    def set_category_override(self, kind: str, name: str, category: str) -> bool:
+        """Remember that this app or site is what he says it is."""
+        from app.core.tracking.categories import CATEGORIES, category_key
+
+        if self.db is None or category not in CATEGORIES:
+            return False
+        text = str(name or "").strip()
+        if not text:
+            return False
+        try:
+            self.db.set_category_override(category_key(kind, text), category)
+        except Exception:  # noqa: BLE001 - a failed correction is not a crash
+            log.warning("Could not store the category correction.", exc_info=True)
+            return False
+        return True
+
+    def own_game_executables(self) -> frozenset[str]:
+        """The games he registered himself, so they are categorised on install.
+
+        His own rules are the only honest source for "this is a game": the
+        published lists know Minecraft and little else of what he plays.
+        """
+        from app.core.rules.models import RuleType
+
+        if self.db is None:
+            return frozenset()
+        try:
+            rules = self.db.list_rules()
+        except Exception:  # noqa: BLE001
+            return frozenset()
+        names: set[str] = set()
+        for rule in rules:
+            if getattr(rule, "type", None) != RuleType.GAME:
+                continue
+            for exe in rule.executables:
+                if exe:
+                    names.add(str(exe).strip().lower())
+        return frozenset(names)
+
     def study_state(self) -> dict | None:
         """What the browser needs to know about the running sitting."""
         if self.study is None:

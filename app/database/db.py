@@ -33,7 +33,7 @@ def _shift_day(day: str, offset: int) -> str:
 
     return (_date.fromisoformat(str(day)) + _timedelta(days=int(offset))).isoformat()
 
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 21
 _SCHEMA_SQL = (Path(__file__).with_name("schema.sql")).read_text(encoding="utf-8")
 
 # v4 (weekly limits): SQLite cannot relax a table CHECK in place, so an
@@ -1496,6 +1496,32 @@ class Database:
                     str(kind), str(name), str(title), str(domain),
                 ),
             )
+            self._conn.commit()
+
+    # ------------------------------------------------------ category overrides
+    def list_category_overrides(self) -> dict[str, str]:
+        """What he corrected by hand: `app:<exe>` / `site:<domain>` -> category."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT key, category FROM category_overrides"
+            ).fetchall()
+        return {str(row["key"]): str(row["category"]) for row in rows}
+
+    def set_category_override(self, key: str, category: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                """INSERT INTO category_overrides(key, category, updated_at)
+                   VALUES(?,?,?)
+                   ON CONFLICT(key) DO UPDATE SET
+                       category=excluded.category,
+                       updated_at=excluded.updated_at""",
+                (str(key), str(category), utcnow_iso()),
+            )
+            self._conn.commit()
+
+    def clear_category_override(self, key: str) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM category_overrides WHERE key=?", (str(key),))
             self._conn.commit()
 
     def activity_for_day(self, day: str) -> list[dict]:

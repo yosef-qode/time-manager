@@ -656,6 +656,16 @@ EN: dict[str, str] = {
     "stats.streak_value": "{days} days",
     "stats.best_weekday": "Best study day",
     "stats.subjects": "Study time per subject",
+    "stats.categories": "Time by category",
+    "stats.categories_note": "What kind of thing it was, from the same lists the "
+                             "app already uses. Press a label on the day screen to "
+                             "correct one; your correction covers every day.",
+    "cat.games": "Games",
+    "cat.social": "Social media",
+    "cat.media": "Media",
+    "cat.programs": "Programs",
+    "cat.other": "Other",
+    "cat.change": "What is this?",
     "stats.week_compare": "This week against last week",
     "stats.week_compare_value": "{this_week} against {last_week}",
     "stats.week_up": "up {difference}",
@@ -1475,6 +1485,16 @@ AR: dict[str, str] = {
     "stats.streak_value": "{days} يوم",
     "stats.best_weekday": "أحسن يوم للمذاكرة",
     "stats.subjects": "وقت المذاكرة لكل مادة",
+    "stats.categories": "الوقت بالفئة",
+    "stats.categories_note": "نوع الحاجة اللي كنت فيها، من نفس القوايم اللي التطبيق "
+                             "بيستخدمها. اضغط على الاسم في شاشة يومي لو عايز تصحح "
+                             "حاجة، والتصحيح بيمشي على كل الأيام.",
+    "cat.games": "ألعاب",
+    "cat.social": "سوشيال ميديا",
+    "cat.media": "فيديو ومزيكا",
+    "cat.programs": "برامج",
+    "cat.other": "حاجات تانية",
+    "cat.change": "دي إيه؟",
     "stats.week_compare": "الأسبوع ده مقابل اللي فات",
     "stats.week_compare_value": "{this_week} مقابل {last_week}",
     "stats.week_up": "زيادة {difference}",

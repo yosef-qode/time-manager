@@ -39,13 +39,17 @@ DOMAIN_LISTS = {
         "category-social-media-cn",
         "category-communication",
     ],
-    "media": ["category-media"],
+    # The service lists are the same MIT source: v2fly keeps `youtube` and
+    # friends as their own files rather than folding them into the category
+    # lists, and the category lists do not reach them.
+    "media": ["category-media", "youtube", "netflix", "twitch", "tiktok"],
+    "programs": ["category-dev", "github", "stackoverflow"],
 }
 
 #: ActivityWatch category paths -> ours. A path not named here is skipped: the
 #: point is his three categories, not their whole tree.
 APP_CATEGORIES = {
-    "Work": "work",
+    "Work": "programs",
     "Media/Games": "games",
     "Media/Video": "media",
     "Media/Music": "media",
@@ -130,9 +134,9 @@ def app_rules(cache: Path) -> list[dict]:
         path = "/".join(names)
         category = APP_CATEGORIES.get(path)
         if category is None and path.startswith("Work"):
-            # Every subcategory of their Work tree is work for us: programming,
-            # image, video, audio and 3D are all "he is working".
-            category = "work"
+            # Every subcategory of their Work tree is a program for us:
+            # programming, image, video, audio and 3D are all tools he works in.
+            category = "programs"
         kind = re.search(r"type:\s*'(\w+)'", chunk)
         regex = re.search(r"regex:\s*\n?\s*'((?:[^'\\]|\\.)*)'", chunk)
         ignore = re.search(r"ignore_case:\s*true", chunk)

@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.core.tracking.categories import CATEGORIES, CATEGORY_KEYS, classify
 from app.core.tracking.daylog import KIND_APP, KIND_GAME, KIND_SITE, summarise
 from app.core.tracking.history import (
     DayTotal, KINDS, summarise_week, summarise_year, week_start,
@@ -139,7 +140,8 @@ class _KindCard(QFrame):
         self._title = title
         self.heading.setText(title)
 
-    def set_rows(self, title: str, total_seconds: int, items: list[tuple[str, int]]) -> None:
+    def set_rows(self, title: str, total_seconds: int, items: list[tuple[str, int]],
+                 *, classify=None, on_change=None) -> None:
         self.heading.setText(title)
         self.total.setText(format_duration(total_seconds) if total_seconds else "")
         while self.rows.count():
@@ -186,6 +188,18 @@ class _KindCard(QFrame):
             # the hours off "1س 50د" and leaves a duration that reads "50د".
             value.setFixedWidth(value.fontMetrics().horizontalAdvance(value.text()) + 10)
             words.addWidget(label, 1)
+            if callable(classify):
+                category = classify(name)
+                chip = QPushButton(tr(CATEGORY_KEYS.get(category, "cat.other")))
+                chip.setObjectName("Ghost")
+                chip.setCursor(Qt.CursorShape.PointingHandCursor)
+                chip.setToolTip(tr("cat.change"))
+                chip.setFlat(True)
+                if callable(on_change):
+                    chip.clicked.connect(
+                        lambda _checked=False, n=name: on_change(n, self._kind)
+                    )
+                words.addWidget(chip, 0)
             words.addWidget(value, 0)
             row.addLayout(words)
             track = QWidget()
@@ -437,6 +451,49 @@ class DayPage(QWidget):
         root.addStretch(1)
         self.refresh()
 
+    # ------------------------------------------------------------ categories
+    def category_of(self, name: str, kind: str, title: str = "") -> str:
+        """What kind of thing this is, by the same rules the statistics use."""
+        overrides = {}
+        games = frozenset()
+        if self._service is not None:
+            reader = getattr(self._service, "category_overrides", None)
+            if callable(reader):
+                try:
+                    overrides = reader() or {}
+                except Exception:  # noqa: BLE001 - a screen must still open
+                    overrides = {}
+            reader = getattr(self._service, "own_game_executables", None)
+            if callable(reader):
+                try:
+                    games = reader() or frozenset()
+                except Exception:  # noqa: BLE001
+                    games = frozenset()
+        return classify(name, kind, title=title, overrides=overrides, own_games=games)
+
+    def _change_category(self, name: str, kind: str) -> None:
+        """His correction: one menu, five answers, remembered for good."""
+        from PySide6.QtWidgets import QMenu
+
+        saver = getattr(self._service, "set_category_override", None)
+        if not callable(saver):
+            return
+        menu = QMenu(self)
+        menu.setTitle(tr("cat.change"))
+        current = self.category_of(name, kind)
+        for category in CATEGORIES:
+            action = menu.addAction(tr(CATEGORY_KEYS[category]))
+            action.setCheckable(True)
+            action.setChecked(category == current)
+            action.triggered.connect(
+                lambda _checked=False, c=category: self._apply_category(name, kind, c)
+            )
+        menu.exec(self.cursor().pos())
+
+    def _apply_category(self, name: str, kind: str, category: str) -> None:
+        if self._service.set_category_override(kind, name, category):
+            self.refresh()
+
     # ------------------------------------------------------------------ data
     def retranslate(self) -> None:
         """The same screen in the language he just picked.
@@ -532,7 +589,9 @@ class DayPage(QWidget):
         for kind, card in self.cards.items():
             items = summary.totals.get(kind, [])
             total = sum(seconds for _, seconds in items)
-            card.set_rows(tr(_KIND_KEYS[kind]), total, items)
+            card.set_rows(tr(_KIND_KEYS[kind]), total, items,
+                          classify=lambda name, k=kind: self.category_of(name, k),
+                          on_change=self._change_category)
 
     def _refresh_week(self, today: date) -> None:
         self.day_box.setVisible(False)
