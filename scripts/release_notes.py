@@ -79,10 +79,28 @@ def notes_for(text: str, version: str) -> dict[str, list[str]]:
     return {"ar": [], "en": []}
 
 
+def _stdout_utf8() -> None:
+    """Print the notes as UTF-8 whatever the console thinks it is.
+
+    The notes are Arabic and English, and the Windows build step runs this with
+    no UTF-8 console: printing them to a cp1252 stdout raised UnicodeEncodeError
+    and failed the release over a bullet. The bytes the feed wants are UTF-8 in
+    any case, so the stream is told that instead of being trusted.
+    """
+    stream = getattr(sys, "stdout", None)
+    reconfigure = getattr(stream, "reconfigure", None)
+    if callable(reconfigure):
+        try:
+            reconfigure(encoding="utf-8")
+        except (ValueError, OSError):  # a pipe that cannot be re-encoded
+            pass
+
+
 def main(argv: list[str]) -> int:
     if len(argv) < 2 or not argv[1].strip():
         print("usage: release_notes.py <version> [--json]", file=sys.stderr)
         return 2
+    _stdout_utf8()
     version = argv[1]
     as_json = "--json" in argv[2:]
     text = CHANGELOG.read_text(encoding="utf-8") if CHANGELOG.is_file() else ""

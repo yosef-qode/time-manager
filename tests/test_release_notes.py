@@ -83,7 +83,8 @@ def test_nothing_written_down_is_empty_lists_not_an_error():
 def test_the_command_line_prints_both_languages_as_json():
     """The build pipes this straight into dist/release-notes.json."""
     out = subprocess.run([sys.executable, str(SCRIPT), "1.8.29", "--json"],
-                         capture_output=True, text=True, check=True)
+                         capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
     parsed = json.loads(out.stdout)
     assert set(parsed) == {"ar", "en"}
     repo = _notes("1.8.29", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
@@ -96,3 +97,14 @@ def test_the_repository_changelog_is_bilingual_for_the_version_being_built():
 
     notes = _notes(__version__, (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
     assert notes["ar"] and notes["en"]
+
+
+def test_the_command_line_survives_a_console_that_cannot_print_arabic():
+    """The Windows build step has no UTF-8 console: cp1252 used to kill it."""
+    import os
+
+    env = dict(os.environ, PYTHONIOENCODING="cp1252")
+    out = subprocess.run([sys.executable, str(SCRIPT), "1.8.29", "--json"],
+                         capture_output=True, text=True, check=False, env=env)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout)["ar"]
