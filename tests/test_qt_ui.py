@@ -1062,7 +1062,9 @@ def test_browser_panel_help_button_opens_the_extension_help(window, service, mon
         extension_help.ExtensionHelpDialog, "exec",
         lambda self: opened.setdefault("dialog", self),
     )
-    assert window.help_button.text() == "Help"
+    from app.i18n import tr
+
+    assert window.help_button.text() == tr("mw.panel_help")
     window.help_button.click()
     dialog = opened["dialog"]
     assert isinstance(dialog, extension_help.ExtensionHelpDialog)
