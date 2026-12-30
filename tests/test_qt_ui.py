@@ -75,7 +75,6 @@ def test_window_shows_all_rules_from_the_service(window, service):
 
 def test_header_reflects_the_service(window, service):
     assert window.health_chip.text() == "Monitoring"
-    assert service.db_path.name in window.path_label.text()
 
     service.pause(30)
     window.refresh()
@@ -348,10 +347,12 @@ def test_the_status_bar_carries_the_profile_path_and_nothing_else(window):
 
     window.refresh()
     bar = window.statusBar()
-    assert window.path_label.text()
+    assert not hasattr(window, "path_label")
     assert not hasattr(window, "status_label")
-    texts = [label.text() for label in bar.findChildren(type(window.path_label))]
-    assert texts == [window.path_label.text()]
+    # Nothing in the chrome is a filesystem path any more: the profile belongs
+    # to Settings, where it is shown once and can be read in full.
+    assert not [label for label in bar.findChildren(QLabel) if "/" in label.text()
+                or "\\" in label.text()]
     # The words still exist, where they were always built from.
     assert viewmodel.status_line(window.service.snapshot())
 

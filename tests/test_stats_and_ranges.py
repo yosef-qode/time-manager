@@ -97,5 +97,8 @@ def test_the_stats_page_with_nothing_recorded_shows_no_numbers(qapp):
             return {}
 
     page = StatsPage(SimpleNamespace(db=_Empty()))
-    assert page.facts["longest_day"].value.text() == "—"
-    assert page.empty.isVisibleTo(page)
+    # With nothing recorded the screen is one panel that says so, not a grid of
+    # nine dashes that reads as nine broken numbers.
+    assert page.facts_widget.isVisibleTo(page) is False
+    assert page.empty_panel.isVisibleTo(page) is True
+    assert page.empty.isVisibleTo(page) is False

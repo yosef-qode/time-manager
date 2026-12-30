@@ -36,7 +36,7 @@ from app.core.tracking.history import (
 )
 from app.i18n import tr
 from app.ui.qt import theme as theme_module
-from app.ui.qt.widgets import Glyph
+from app.ui.qt.widgets import EmptyState, Glyph
 from app.ui.viewmodel import format_duration
 
 log = logging.getLogger(__name__)
@@ -374,20 +374,35 @@ class DayPage(QWidget):
         self.subtitle.setWordWrap(True)
         root.addWidget(self.subtitle)
 
+        # The one number the screen is about, big enough to be the first thing
+        # read: three cards of equal weight gave the day no focal point.
+        headline = QHBoxLayout()
+        headline.setSpacing(10)
+        self.headline = QLabel("\u2014")
+        self.headline.setObjectName("TileValue")
+        self.headline_caption = QLabel(tr("day.total_caption"))
+        self.headline_caption.setObjectName("CardSub")
+        headline.addWidget(self.headline)
+        headline.addWidget(self.headline_caption, 0, Qt.AlignmentFlag.AlignBottom)
+        headline.addStretch(1)
+        root.addLayout(headline)
+
         # ------------------------------------------------------------ the day
         self.day_box = QWidget()
         day_layout = QVBoxLayout(self.day_box)
         day_layout.setContentsMargins(0, 0, 0, 0)
         day_layout.setSpacing(10)
 
-        cards = QHBoxLayout()
+        self.cards_widget = QWidget()
+        cards = QHBoxLayout(self.cards_widget)
+        cards.setContentsMargins(0, 0, 0, 0)
         cards.setSpacing(10)
         self.cards = {}
         for kind in _KINDS:
             card = _KindCard(tr(_KIND_KEYS[kind]), kind)
             self.cards[kind] = card
             cards.addWidget(card, 1)
-        day_layout.addLayout(cards)
+        day_layout.addWidget(self.cards_widget)
 
         self.timeline_title = QLabel(tr("day.timeline"))
         self.timeline_title.setObjectName("SectionTitle")
@@ -402,6 +417,29 @@ class DayPage(QWidget):
         self.empty = QLabel(tr("day.empty"))
         self.empty.setObjectName("Hint")
         day_layout.addWidget(self.empty)
+
+        # The week he is inside, as seven small columns. It is the same data
+        # the week view shows, kept here so a tall window has something true in
+        # it instead of an empty half-page under the day.
+        # (The empty panel above sits before the strip: an empty day reads as
+        # one sentence and then the week it belongs to.)
+        self.empty_panel = EmptyState(tr("day.empty_panel"))
+        self.empty_panel.setVisible(False)
+        day_layout.addWidget(self.empty_panel)
+
+        self.strip_title = QLabel(tr("day.strip_title"))
+        self.strip_title.setObjectName("SectionTitle")
+        day_layout.addWidget(self.strip_title)
+        strip = QHBoxLayout()
+        strip.setSpacing(8)
+        self.strip_columns: list[_DayColumn] = []
+        for _index in range(7):
+            column = _DayColumn()
+            column.setMaximumHeight(62)
+            self.strip_columns.append(column)
+            strip.addWidget(column, 1)
+        day_layout.addLayout(strip)
+
         root.addWidget(self.day_box)
 
         # ----------------------------------------------------------- the week
@@ -507,6 +545,9 @@ class DayPage(QWidget):
             button.setText(tr(f"day.range_{name}"))
         self.clear_button.setText(tr("day.clear"))
         self.subtitle.setText(tr("day.subtitle"))
+        self.headline_caption.setText(tr("day.total_caption"))
+        self.strip_title.setText(tr("day.strip_title"))
+        self.empty_panel.set_texts(tr("day.empty_panel"), "")
         self.timeline_title.setText(tr("day.timeline"))
         self.gap_note.setText(tr("day.gap_note"))
         self.empty.setText(tr("day.empty"))
@@ -586,6 +627,25 @@ class DayPage(QWidget):
         self.next_button.setEnabled(self._day < today)
         self.empty.setVisible(not rows)
         self.timeline.set_segments(summary.segments)
+        total_seconds = sum(seconds for items in summary.totals.values()
+                            for _name, seconds in items)
+        self.headline.setText(format_duration(total_seconds) if total_seconds else "")
+        self.headline.setVisible(bool(total_seconds))
+        self.headline_caption.setVisible(bool(total_seconds))
+
+        # With nothing recorded there is no shape to draw and no kinds to
+        # list: one panel that says so beats three cards each repeating it.
+        has_data = bool(rows)
+        self.cards_widget.setVisible(has_data)
+        self.timeline.setVisible(has_data)
+        self.gap_note.setVisible(has_data)
+        self.timeline_title.setVisible(has_data)
+        self.strip_title.setVisible(True)
+        for column in self.strip_columns:
+            column.setVisible(True)
+        self.empty_panel.setVisible(not has_data)
+        self.empty.setVisible(False)
+
         for kind, card in self.cards.items():
             items = summary.totals.get(kind, [])
             total = sum(seconds for _, seconds in items)
@@ -593,10 +653,22 @@ class DayPage(QWidget):
                           classify=lambda name, k=kind: self.category_of(name, k),
                           on_change=self._change_category)
 
+        # The week he is in, so the space under the day carries information.
+        start = week_start(self._day)
+        week_rows = self._range_rows(start.isoformat(),
+                                     (start + timedelta(days=6)).isoformat())
+        week = summarise_week(week_rows, start=start)
+        longest = max((day_total.total_seconds for day_total in week.days), default=0)
+        names = [tr(f"day.weekday_{index}") for index in range(7)]
+        for column, name, day_total in zip(self.strip_columns, names, week.days):
+            column.set_day(name, day_total, longest)
+
     def _refresh_week(self, today: date) -> None:
         self.day_box.setVisible(False)
         self.week_box.setVisible(True)
         self.year_box.setVisible(False)
+        self.headline.setVisible(False)
+        self.headline_caption.setVisible(False)
         start = week_start(self._day)
         rows = self._range_rows(start.isoformat(),
                                 (start + timedelta(days=6)).isoformat())
@@ -625,6 +697,8 @@ class DayPage(QWidget):
         self.day_box.setVisible(False)
         self.week_box.setVisible(False)
         self.year_box.setVisible(True)
+        self.headline.setVisible(False)
+        self.headline_caption.setVisible(False)
         year = self._day.year
         rows = self._range_rows(f"{year}-01-01", f"{year}-12-31")
         summary = summarise_year(rows, year=year)

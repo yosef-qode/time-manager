@@ -182,6 +182,7 @@ class MainWindow(QMainWindow):
             self.theme_menu.addAction(action)
             self._theme_actions[choice] = action
         self.theme_button.setMenu(self.theme_menu)
+        self.theme_button.setObjectName("Nav")
         side.addWidget(self.theme_button)
 
         self.language_button = QPushButton()
@@ -199,12 +200,20 @@ class MainWindow(QMainWindow):
             self.language_menu.addAction(action)
             self._language_actions[code] = action
         self.language_button.setMenu(self.language_menu)
-        side.addWidget(self.language_button)
-
         self.guide_button = QPushButton(tr("mw.guide"))
         self.guide_button.setObjectName("Nav")
         self.guide_button.clicked.connect(self.start_tour)
-        side.addWidget(self.guide_button)
+        # Language and guide are one-off controls, not places to go: they share
+        # a row under the theme so the sidebar is a list of screens with two
+        # small settings beneath it, not five items of equal weight.
+        tools = QHBoxLayout()
+        tools.setContentsMargins(0, 0, 0, 0)
+        tools.setSpacing(6)
+        for button in (self.language_button, self.guide_button):
+            button.setProperty("compact", True)
+        tools.addWidget(self.language_button, 1)
+        tools.addWidget(self.guide_button, 1)
+        side.addLayout(tools)
         self._nav_kinds[self.guide_button] = "guide"
         self._nav_kinds[self.theme_button] = "theme"
         self._nav_kinds[self.language_button] = "language"
@@ -451,8 +460,9 @@ class MainWindow(QMainWindow):
         # used to show (ticks, browser) is the tray tooltip's job: the same
         # words, out of the way of the window.
         self.setStatusBar(QStatusBar())
-        self.path_label = QLabel("")
-        self.statusBar().addPermanentWidget(self.path_label)
+        # The profile path is a fact for Settings, not for the chrome: a
+        # filesystem path in the status bar is the kind of thing that makes a
+        # finished window look like a developer build.
 
         self._cards: dict[int, RuleCard] = {}
         # Real target icons, cached in the profile: a website's favicon as the
@@ -1385,8 +1395,6 @@ class MainWindow(QMainWindow):
             f"{snapshot.day} · {viewmodel.format_reset(self.service.clock.local_now())}"
             f" · v{snapshot.agent_version}"
         )
-        self.path_label.setText(snapshot.db_path)
-        self.path_label.setToolTip(tr("mw.tooltip_profile", path=snapshot.profile_dir))
 
         banner = viewmodel.pause_banner(snapshot)
         self.banner.setText(banner or "")

@@ -672,6 +672,9 @@ EN: dict[str, str] = {
     "stats.week_down": "down {difference}",
     "stats.week_same": "the same",
     "stats.empty": "Nothing recorded yet.",
+    "stats.empty_panel": "Nothing recorded yet. This screen fills as the app records "
+                         "days: a day it was not running is a gap, not a zero, so "
+                         "there is nothing to show until there is something real.",
     "stats.none": "—",
     "set.study_sound_filter": "Audio or video (*.mp3 *.wav *.ogg *.oga *.flac *.m4a *.aac *.opus *.mp4 *.m4v *.mov *.mkv *.webm *.avi)",
     "set.study_sound_unreadable": "{name} could not be opened as audio. Pick a file this build can play (mp3, wav, m4a, mp4 or mkv, for example).",
@@ -896,6 +899,10 @@ EN: dict[str, str] = {
     "questions.subset": "{shown} of {total} questions, drawn for this sitting",
     "day.title": "My day",
     "day.subtitle": "What you were in, from morning to night: apps, games and the sites you read.",
+    "day.total_caption": "tracked today",
+    "day.strip_title": "This week",
+    "day.empty_panel": "Nothing recorded for this day yet. The app records what has "
+                       "focus while it runs, so a day it was closed is a gap, not a zero.",
     "day.apps": "Apps",
     "day.games": "Games",
     "day.sites": "Sites",
@@ -1501,6 +1508,9 @@ AR: dict[str, str] = {
     "stats.week_down": "نقص {difference}",
     "stats.week_same": "زي ما هو",
     "stats.empty": "مفيش حاجة متسجلة لسه.",
+    "stats.empty_panel": "لسه مفيش حاجة متسجلة. الشاشة دي بتتملى مع الأيام: اليوم اللي "
+                         "التطبيق كان مقفول فيه بيبان فاضي مش صفر، فمفيش حاجة تتعرض "
+                         "غير لما يبقى فيه حاجة حقيقية.",
     "stats.none": "—",
     "set.study_sound_filter": "صوت أو فيديو (*.mp3 *.wav *.ogg *.oga *.flac *.m4a *.aac *.opus *.mp4 *.m4v *.mov *.mkv *.webm *.avi)",
     "set.study_sound_unreadable": "{name} مفتحش كصوت. اختار ملف النسخة دي تقدر تشغله (زي mp3 أو wav أو m4a أو mp4 أو mkv).",
@@ -1725,6 +1735,10 @@ AR: dict[str, str] = {
     "questions.subset": "{shown} من {total} سؤال، مختارة للجلسة دي",
     "day.title": "يومي",
     "day.subtitle": "إيه اللي كنت فيه من الصبح للليل: برامج وألعاب والمواقع اللي قريت فيها.",
+    "day.total_caption": "متتبَّع النهاردة",
+    "day.strip_title": "الأسبوع ده",
+    "day.empty_panel": "لسه مفيش حاجة متسجلة النهاردة. التطبيق بيسجل اللي في المقدمة "
+                       "طول ما هو شغال، فاليوم اللي كان مقفول فيه بيبان فاضي، مش صفر.",
     "day.apps": "البرامج",
     "day.games": "الألعاب",
     "day.sites": "المواقع",

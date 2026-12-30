@@ -34,7 +34,7 @@ from app.core.tracking.categories import (
 from app.core.tracking.daylog import KIND_APP, KIND_GAME, KIND_SITE
 from app.core.tracking.history import build_stats
 from app.i18n import tr
-from app.ui.qt.widgets import Glyph
+from app.ui.qt.widgets import EmptyState, Glyph
 from app.ui.viewmodel import format_duration
 
 log = logging.getLogger(__name__)
@@ -118,7 +118,9 @@ class StatsPage(QWidget):
         self._body.setSpacing(10)
 
         self.facts: dict[str, _Fact] = {}
-        grid = QGridLayout()
+        self.facts_widget = QWidget()
+        grid = QGridLayout(self.facts_widget)
+        grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(10)
         order = [
             "longest_day", "top_app", "top_site",
@@ -130,7 +132,13 @@ class StatsPage(QWidget):
             fact.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
             self.facts[key] = fact
             grid.addWidget(fact, index // 3, index % 3)
-        self._body.addLayout(grid)
+        self._body.addWidget(self.facts_widget)
+
+        # With nothing recorded the grid above is nine dashes, which reads as
+        # nine broken numbers. One panel says what will appear here instead.
+        self.empty_panel = EmptyState(tr("stats.empty_panel"))
+        self.empty_panel.setVisible(False)
+        self._body.addWidget(self.empty_panel)
 
         self.categories_title = QLabel(tr("stats.categories"))
         self.categories_title.setObjectName("SectionTitle")
@@ -177,6 +185,7 @@ class StatsPage(QWidget):
         self.subjects_title.setText(tr("stats.subjects"))
         self.study_note.setText(tr("stats.study_note"))
         self.empty.setText(tr("stats.empty"))
+        self.empty_panel.set_texts(tr("stats.empty_panel"), "")
         self.refresh()
 
     def set_icon_provider(self, provider) -> None:
@@ -382,4 +391,7 @@ class StatsPage(QWidget):
             self.subjects_box.addWidget(line)
         self.subjects_title.setVisible(bool(stats.subjects))
         self.study_note.setVisible(bool(stats.subjects))
-        self.empty.setVisible(not stats.days_recorded and not stats.subjects)
+        has_record = bool(stats.days_recorded or stats.subjects)
+        self.facts_widget.setVisible(has_record)
+        self.empty.setVisible(False)
+        self.empty_panel.setVisible(not has_record)

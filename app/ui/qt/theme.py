@@ -375,6 +375,11 @@ QPushButton#Nav:checked {{
     background: {t.accent}; color: {t.accent_text}; font-weight: 600;
 }}
 QPushButton#Nav:checked:hover {{ background: {t.accent_hover}; }}
+/* The two small tools under the nav (language, guide) share a row, so they
+   take the same item at a smaller size instead of half a menu each. */
+QPushButton#Nav[compact="true"] {{
+    padding: 6px 8px; font-size: 12px; margin: 2px 2px;
+}}
 QLabel#CardSub {{ color: {t.text_dim}; font-size: 11.5px; }}
 /* The status dot beside a state in words: filled with the role's chip colour,
    so a status never looks like a button. */
