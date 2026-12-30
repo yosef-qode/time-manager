@@ -227,14 +227,10 @@ class MainWindow(QMainWindow):
         main_layout.setSpacing(0)
         shell.addWidget(main, 1)
 
-        # A newer build on GitHub: one card above the pages, so it is visible
-        # whichever screen he is on, and nothing is downloaded until he presses
-        # the button. Hidden until the check comes back newer.
-        self.update_slot = QWidget()
-        slot_row = QVBoxLayout(self.update_slot)
-        slot_row.setContentsMargins(26, 14, 26, 0)
-        slot_row.setSpacing(0)
-        self.update_bar = QFrame()
+        # A newer build on GitHub: one card that follows him from screen to
+        # screen, under each screen's own header, and nothing is downloaded
+        # until he presses the button. Hidden until the check comes back newer.
+        self.update_bar = QFrame(self)
         self.update_bar.setObjectName("UpdateBar")
         update_row = QHBoxLayout(self.update_bar)
         update_row.setContentsMargins(14, 10, 14, 10)
@@ -253,12 +249,7 @@ class MainWindow(QMainWindow):
         self.update_button.setObjectName("Primary")
         self.update_button.clicked.connect(self._update_button_pressed)
         update_row.addWidget(self.update_button, 0, Qt.AlignmentFlag.AlignVCenter)
-        slot_row.addWidget(self.update_bar)
         self.update_bar.setVisible(False)
-        # The slot carries the card's margins, so it is what hides: an empty
-        # widget with margins still costs the page 14 pixels of height.
-        self.update_slot.setVisible(False)
-        main_layout.addWidget(self.update_slot)
 
         # Two real screens behind the sidebar: the dashboard, and reports. Both
         # are the same window, so switching is instant and nothing reloads.
@@ -616,6 +607,7 @@ class MainWindow(QMainWindow):
             self.pages.setCurrentWidget(self.settings_page)
         else:
             self.pages.setCurrentIndex(0)
+        self._place_update_card()
         if page == "dashboard":
             self.scroll.verticalScrollBar().setValue(0)
         elif page == "sessions":
@@ -1204,6 +1196,20 @@ class MainWindow(QMainWindow):
             return ""
         return str(max(1, round(size / (1024 * 1024))))
 
+    def _place_update_card(self) -> None:
+        """Move the offer under the current screen's header.
+
+        The offer is about the app, not about one screen, so it follows him
+        from page to page. It sits under that page's header rather than above
+        it: the window still starts with its own name, and the offer is the
+        first thing under it. A hidden widget takes no room in a layout, so a
+        window with nothing to offer is laid out exactly as before.
+        """
+        page = self.pages.currentWidget()
+        layout = page.layout() if page is not None else None
+        if isinstance(layout, QVBoxLayout):
+            layout.insertWidget(1, self.update_bar)
+
     def _render_update_state(self) -> None:
         """Turn the state into words in one place, so no label goes stale.
 
@@ -1248,8 +1254,9 @@ class MainWindow(QMainWindow):
         self.update_button.setToolTip(
             tr("update.restart_hint") if state == "ready" else "")
         shown = state in ("offer", "busy", "ready", "failed")
+        if shown:
+            self._place_update_card()
         self.update_bar.setVisible(shown)
-        self.update_slot.setVisible(shown)
 
     def _update_button_pressed(self) -> None:
         """One button, two jobs: download the update, then restart into it."""
