@@ -89,6 +89,10 @@ datas = [
     # The question bank the sittings ask from, so a packaged build carries it
     # and a fresh profile is seeded from it without an import step.
     (str(ROOT / "assets" / "study-questions.json"), "assets"),
+    # The bundled classification of apps and sites, with the licences of the
+    # two published lists it is built from beside it.
+    (str(ROOT / "assets" / "categories.json"), "assets"),
+    (str(ROOT / "assets" / "categories-LICENCES.md"), "assets"),
     # Bundled typefaces and their licences: the font row in Settings must work
     # in the packaged build, not only from source.
     (str(ROOT / "assets" / "fonts"), "assets/fonts"),
