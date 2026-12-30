@@ -251,10 +251,16 @@ def test_rule_titles_line_up_whatever_their_status_chip_says(qapp):
             "paused": False, "pause_exempt_rules": []})()
         return rule_rows(snap)[0]
 
+    from PySide6.QtCore import Qt as _Qt
+
     cards = [RuleCard(row("a", RuleState.NORMAL)),
              RuleCard(row("bb", RuleState.WAITING_FOR_SESSION_END))]
     try:
         for card in cards:
+            # The direction is stated, not inherited: whichever test ran before
+            # this one may have left the app mirrored, and then the English
+            # assertion below measured the Arabic rule by accident.
+            card.setLayoutDirection(_Qt.LayoutDirection.LeftToRight)
             card.resize(640, 160)
             card.show()
         qapp.processEvents()
@@ -273,8 +279,6 @@ def test_rule_titles_line_up_whatever_their_status_chip_says(qapp):
             assert abs(title_y - chip_y) <= 6, (title_y, chip_y)
 
         # And the same in Arabic, where the row is read the other way round.
-        from PySide6.QtCore import Qt as _Qt
-
         for card in cards:
             card.setLayoutDirection(_Qt.LayoutDirection.RightToLeft)
         qapp.processEvents()

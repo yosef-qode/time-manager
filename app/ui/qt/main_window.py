@@ -227,6 +227,39 @@ class MainWindow(QMainWindow):
         main_layout.setSpacing(0)
         shell.addWidget(main, 1)
 
+        # A newer build on GitHub: one card above the pages, so it is visible
+        # whichever screen he is on, and nothing is downloaded until he presses
+        # the button. Hidden until the check comes back newer.
+        self.update_slot = QWidget()
+        slot_row = QVBoxLayout(self.update_slot)
+        slot_row.setContentsMargins(26, 14, 26, 0)
+        slot_row.setSpacing(0)
+        self.update_bar = QFrame()
+        self.update_bar.setObjectName("UpdateBar")
+        update_row = QHBoxLayout(self.update_bar)
+        update_row.setContentsMargins(14, 10, 14, 10)
+        update_row.setSpacing(14)
+        update_words = QVBoxLayout()
+        update_words.setSpacing(3)
+        self.update_title = QLabel("")
+        self.update_title.setObjectName("UpdateTitle")
+        update_words.addWidget(self.update_title)
+        self.update_label = QLabel("")
+        self.update_label.setObjectName("UpdateDetail")
+        self.update_label.setWordWrap(True)
+        update_words.addWidget(self.update_label)
+        update_row.addLayout(update_words, 1)
+        self.update_button = QPushButton(tr("update.download"))
+        self.update_button.setObjectName("Primary")
+        self.update_button.clicked.connect(self._update_button_pressed)
+        update_row.addWidget(self.update_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        slot_row.addWidget(self.update_bar)
+        self.update_bar.setVisible(False)
+        # The slot carries the card's margins, so it is what hides: an empty
+        # widget with margins still costs the page 14 pixels of height.
+        self.update_slot.setVisible(False)
+        main_layout.addWidget(self.update_slot)
+
         # Two real screens behind the sidebar: the dashboard, and reports. Both
         # are the same window, so switching is instant and nothing reloads.
         self.pages = QStackedWidget()
@@ -299,20 +332,6 @@ class MainWindow(QMainWindow):
         self.banner_row.setVisible(False)
         outer.addWidget(self.banner_row)
 
-        # A newer build on GitHub: one quiet line, and nothing is downloaded
-        # until he presses the button. Hidden until the check comes back newer.
-        self.update_bar = QFrame()
-        self.update_bar.setObjectName("UpdateBar")
-        update_row = QHBoxLayout(self.update_bar)
-        update_row.setContentsMargins(12, 8, 12, 8)
-        self.update_label = label("", "Banner", wrap=True)
-        update_row.addWidget(self.update_label, 1)
-        self.update_button = QPushButton(tr("update.download"))
-        self.update_button.setObjectName("Ghost")
-        self.update_button.clicked.connect(self._update_button_pressed)
-        update_row.addWidget(self.update_button)
-        self.update_bar.setVisible(False)
-        outer.addWidget(self.update_bar)
         self._pending_update: update.ReleaseInfo | None = None
         self._update_state = ""
         self._update_version = ""
@@ -1175,11 +1194,62 @@ class MainWindow(QMainWindow):
             return
         self._pending_update = info
         self._update_state = "offer"
-        self.update_label.setText(tr("update.available", version=info.version))
-        self.update_button.setText(tr("update.download"))
-        self.update_button.setVisible(True)
-        self.update_button.setEnabled(True)
-        self.update_bar.setVisible(True)
+        self._render_update_state()
+
+    @staticmethod
+    def _update_size(info: object) -> str:
+        """The download's size in whole megabytes, or "" when it is unknown."""
+        size = getattr(info, "size", 0) or 0
+        if not size:
+            return ""
+        return str(max(1, round(size / (1024 * 1024))))
+
+    def _render_update_state(self) -> None:
+        """Turn the state into words in one place, so no label goes stale.
+
+        The bar used to be set from five different methods, and each one wrote
+        its own line: after a failed download the button still said "restart",
+        because nothing reset it. Every transition now calls this.
+        """
+        info = self._pending_update
+        version = getattr(info, "version", "") if info is not None else ""
+        size = self._update_size(info)
+        state = self._update_state
+        if state == "offer":
+            self.update_title.setText(tr("update.available", version=version))
+            self.update_label.setText(
+                tr("update.offer_detail", current=__version__, size=size)
+                if size else tr("update.offer_detail_unknown", current=__version__)
+            )
+            self.update_button.setText(tr("update.download"))
+            self.update_button.setEnabled(True)
+        elif state == "busy":
+            self.update_title.setText(tr("update.downloading"))
+            self.update_label.setText(
+                tr("update.busy_detail", size=size) if size
+                else tr("update.busy_detail_unknown")
+            )
+            self.update_button.setText(tr("update.busy_button"))
+            self.update_button.setEnabled(False)
+        elif state == "ready":
+            self.update_title.setText(tr("update.ready", version=version))
+            running = self._study_is_running()
+            self.update_label.setText(
+                tr("update.restart_wait") if running
+                else tr("update.ready_detail", version=version)
+            )
+            self.update_button.setText(tr("update.restart"))
+            self.update_button.setEnabled(not running)
+        elif state == "failed":
+            self.update_title.setText(tr("update.failed"))
+            self.update_label.setText(tr("update.failed_detail"))
+            self.update_button.setText(tr("update.retry"))
+            self.update_button.setEnabled(True)
+        self.update_button.setToolTip(
+            tr("update.restart_hint") if state == "ready" else "")
+        shown = state in ("offer", "busy", "ready", "failed")
+        self.update_bar.setVisible(shown)
+        self.update_slot.setVisible(shown)
 
     def _update_button_pressed(self) -> None:
         """One button, two jobs: download the update, then restart into it."""
@@ -1194,8 +1264,7 @@ class MainWindow(QMainWindow):
         if info is None or self._update_state == "busy":
             return
         self._update_state = "busy"
-        self.update_button.setEnabled(False)
-        self.update_label.setText(tr("update.downloading"))
+        self._render_update_state()
 
         def work() -> None:
             try:
@@ -1223,13 +1292,9 @@ class MainWindow(QMainWindow):
         version = getattr(info, "version", "")
         self._update_state = "ready"
         self._update_version = version
-        self.update_label.setText(tr("update.ready", version=version))
         # The button becomes the restart: the build on disk is already the new
         # one, and quitting by hand to reach it is the thing he complained about.
-        self.update_button.setText(tr("update.restart"))
-        self.update_button.setVisible(True)
-        self._update_restart_enabled()
-        self.update_bar.setVisible(True)
+        self._render_update_state()
 
     def _study_is_running(self) -> bool:
         """Is a sitting running right now, which a restart would cut short?"""
@@ -1245,12 +1310,10 @@ class MainWindow(QMainWindow):
         A restart kills this process, so it would end the sitting where it
         stands: the time up to now is kept, but the sitting is over and its
         window is gone. That is not a thing to do to him without asking, so the
-        button is off while one runs and says what it is waiting for.
+        button is off while one runs and the line above says what it waits for.
         """
-        running = self._study_is_running()
-        self.update_button.setEnabled(not running)
-        self.update_button.setToolTip(
-            tr("update.restart_wait") if running else tr("update.restart_hint"))
+        if self._update_state == "ready":
+            self._render_update_state()
 
     def _restart_into_update(self) -> None:
         """Start the staged build - the new exe on disk - and leave this one.
@@ -1271,22 +1334,22 @@ class MainWindow(QMainWindow):
         # was half-unpacked, and that copy then offered the same update again.
         staged = update.staged_launch_target(__version__, prefer=self._update_version)
         if staged is None:
-            self.update_label.setText(tr("update.failed"))
             self._update_state = "failed"
+            self._render_update_state()
             return
         if not update.is_bootable(staged):
             # An exe with no payload is not a build: discard it and say so
             # rather than starting a Windows bootloader dialog.
             log.warning("Staged build %s is incomplete; discarding it.", staged)
             update.discard_staged(staged)
-            self.update_label.setText(tr("update.failed"))
             self._update_state = "failed"
+            self._render_update_state()
             return
         exe = next((staged / name for name in ("TimeManagerTray.exe", "TimeManager.exe")
                     if (staged / name).is_file()), None)
         if exe is None:
-            self.update_label.setText(tr("update.failed"))
             self._update_state = "failed"
+            self._render_update_state()
             return
         try:
             import subprocess
@@ -1308,28 +1371,13 @@ class MainWindow(QMainWindow):
     def _fail_update(self, message: str) -> None:
         log.warning("update download failed: %s", message)
         self._update_state = "failed"
-        self.update_label.setText(tr("update.failed"))
-        self.update_button.setVisible(True)
-        self.update_button.setEnabled(True)
-        self.update_bar.setVisible(True)
+        self._render_update_state()
 
     def retranslate_ui(self) -> None:
         """Re-apply every static string from the catalog (live, no restart)."""
         from app.i18n import current_language
 
-        if self._update_state == "offer" and self._pending_update is not None:
-            self.update_label.setText(
-                tr("update.available", version=self._pending_update.version)
-            )
-            self.update_button.setText(tr("update.download"))
-        elif self._update_state == "ready" and self._pending_update is not None:
-            self.update_label.setText(
-                tr("update.ready", version=self._pending_update.version)
-            )
-        elif self._update_state == "busy":
-            self.update_label.setText(tr("update.downloading"))
-        elif self._update_state == "failed":
-            self.update_label.setText(tr("update.failed"))
+        self._render_update_state()
         self.title_label.setText(tr("mw.title"))
         self.subtitle.setText(tr("mw.starting"))
         self.health_chip.update_text(tr("mw.chip_starting"), "muted")

@@ -63,7 +63,7 @@ def test_the_update_row_still_reaches_the_window(window):
                        sha256="0" * 64, size=1)
     window.settings_page.update_available.emit(info)
     assert window.update_bar.isVisibleTo(window)
-    assert "9.9.9" in window.update_label.text()
+    assert "9.9.9" in window.update_title.text()
 
 
 def test_the_page_keeps_its_width_reason_and_scrolls(window):

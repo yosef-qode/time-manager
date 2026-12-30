@@ -155,7 +155,7 @@ def test_the_restart_button_refuses_an_incomplete_staged_build(qapp, tmp_path, m
         monkeypatch.setattr("subprocess.Popen", lambda *a, **k: spawned.append(a))
         window._restart_into_update()
         assert spawned == []
-        assert window.update_label.text() == tr("update.failed")
+        assert window.update_title.text() == tr("update.failed")
         assert not broken.exists()
     finally:
         window.close()

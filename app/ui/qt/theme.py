@@ -330,6 +330,15 @@ QLabel#Banner {{
     background: {t.banner_bg}; border: {border}px solid {t.banner_line};
     border-radius: {card}px; padding: 8px 12px; color: {t.banner_text};
 }}
+/* A newer build: a card above the pages, not a warning stripe. It says what
+   is new, what he is on and what it costs to download, and it stays quiet
+   until there is something to say. */
+QFrame#UpdateBar {{
+    background: {t.surface_alt}; border: {border}px solid {t.line};
+    border-radius: {card}px;
+}}
+QLabel#UpdateTitle {{ font-size: 14px; font-weight: 600; }}
+QLabel#UpdateDetail {{ color: {t.text_dim}; font-size: 12px; }}
 QLabel#CardTitle {{ font-size: 15px; font-weight: 600; }}
 /* The day screen's week band: today's column carries the number the screen is
    about, so it is a size above the other six and its day name is not dimmed. */

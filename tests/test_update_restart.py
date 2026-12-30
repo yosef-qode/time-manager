@@ -52,7 +52,8 @@ def test_a_running_sitting_turns_the_restart_off_and_says_why(window, monkeypatc
                         lambda: SimpleNamespace(study_active={"id": 1}))
     window._update_restart_enabled()
     assert window.update_button.isEnabled() is False
-    assert window.update_button.toolTip() == tr("update.restart_wait")
+    # The reason is a sentence he can read, not only a tooltip.
+    assert window.update_label.text() == tr("update.restart_wait")
     # A restart pressed while a sitting runs must start nothing and quit nothing.
     import subprocess
 
@@ -106,4 +107,4 @@ def test_no_staged_build_says_it_failed_instead_of_quitting(window, monkeypatch)
                         staticmethod(lambda: SimpleNamespace(quit=lambda: quits.append(True))))
     window._restart_into_update()
     assert quits == []
-    assert window.update_label.text() == tr("update.failed")
+    assert window.update_title.text() == tr("update.failed")

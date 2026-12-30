@@ -547,8 +547,15 @@ class SettingsPage(QWidget):
         self.update_check = QPushButton()
         self.update_check.setObjectName("Ghost")
         self.update_check.clicked.connect(self.check_updates)
+        # The button sits at the reading edge instead of stretching across the
+        # form: a control the width of the page reads as a field, not a button.
+        check_row = QWidget()
+        check_line = QHBoxLayout(check_row)
+        check_line.setContentsMargins(0, 0, 0, 0)
+        check_line.addWidget(self.update_check)
+        check_line.addStretch(1)
         self._check_label = QLabel()
-        updates_form.addRow(self._check_label, self.update_check)
+        updates_form.addRow(self._check_label, check_row)
         self.update_status = _hint("")
         updates_form.addRow("", self.update_status)
         self._form_column.addWidget(self.updates_box)
@@ -781,7 +788,7 @@ class SettingsPage(QWidget):
         self._refresh_books()
 
         self.updates_box.setTitle(tr("set.group_updates"))
-        self._check_label.setText(tr("set.update_check_label"))
+        self._check_label.setText(tr("set.update_check_label", version=__version__))
         self.update_check.setText(tr("set.update_check"))
         if not self._update_checked_once:
             self.update_status.setText(tr("set.update_hint", version=__version__))
