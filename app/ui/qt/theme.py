@@ -331,6 +331,10 @@ QLabel#Banner {{
     border-radius: {card}px; padding: 8px 12px; color: {t.banner_text};
 }}
 QLabel#CardTitle {{ font-size: 15px; font-weight: 600; }}
+/* The day screen's week band: today's column carries the number the screen is
+   about, so it is a size above the other six and its day name is not dimmed. */
+QLabel#DayToday {{ font-size: 18px; font-weight: 600; }}
+QLabel#DayTodayName {{ color: {t.text}; font-size: 12px; font-weight: 600; }}
 QLabel#TileValue {{ font-size: 22px; font-weight: 600; }}
 QLabel#Glyph {{
     background: {t.surface_alt}; border: {border}px solid {t.line};

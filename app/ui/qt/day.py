@@ -284,6 +284,8 @@ class _DayColumn(QFrame):
         self.total.setObjectName("CardTitle")
         outer.addWidget(self.total)
         outer.addStretch(1)
+        #: Width of a compact column, or 0 when the column fills its share.
+        self._compact = 0
         self.bars: dict[str, QFrame] = {}
         for kind in KINDS:
             bar = QFrame()
@@ -292,7 +294,14 @@ class _DayColumn(QFrame):
             self.bars[kind] = bar
             outer.addWidget(bar)
 
-    def set_day(self, heading: str, day: DayTotal, longest: int) -> None:
+    def set_compact(self, width: int) -> None:
+        """Make the column as wide as its own content, and no wider."""
+        self._compact = width
+        self.setFixedWidth(width)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
+
+    def set_day(self, heading: str, day: DayTotal, longest: int, *,
+                today: bool = False) -> None:
         from app.ui.qt import theme as theme_module
 
         tokens = theme_module.active()
@@ -300,13 +309,35 @@ class _DayColumn(QFrame):
                    KIND_SITE: tokens.info}
         self.heading.setText(heading)
         self.total.setText(format_duration(day.total_seconds) if day.total_seconds else "")
+        # Today is the one column the band is about, so its name is set in the
+        # reading colour and its total a size above the other six. The object
+        # names carry the difference; the theme holds the sizes.
+        self.heading.setObjectName("DayTodayName" if today else "CardSub")
+        self.total.setObjectName("DayToday" if today else "CardTitle")
+        for label in (self.heading, self.total):
+            label.style().unpolish(label)
+            label.style().polish(label)
+        if self._compact:
+            # A compact column is only as wide as its own words need, and
+            # today's total is set a size above the other six, so its column
+            # grows to hold it instead of clipping the hours off the number.
+            width = self._compact
+            if today and self.total.text():
+                margins = self.layout().contentsMargins()
+                width = max(width, self.total.fontMetrics().horizontalAdvance(
+                    self.total.text()) + margins.left() + margins.right() + 8)
+            self.setFixedWidth(width)
+        # A bar grows away from the edge the language reads from: from the
+        # right in Arabic, from the left in English.
+        rtl = self.layoutDirection() == Qt.LayoutDirection.RightToLeft
+        x1, x2 = ("1", "0") if rtl else ("0", "1")
         for kind, bar in self.bars.items():
             seconds = day.totals.get(kind, 0)
             share = (seconds / longest) if longest else 0.0
             colour = colours.get(kind, tokens.text_dim)
             bar.setStyleSheet(
                 "border-radius: 2px; background: "
-                + (f"qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {colour}, "
+                + (f"qlineargradient(x1:{x1}, y1:0, x2:{x2}, y2:0, stop:0 {colour}, "
                    f"stop:{max(0.02, share):.3f} {colour}, "
                    f"stop:{max(0.02, share):.3f} {tokens.surface_alt}, "
                    f"stop:1 {tokens.surface_alt})" if seconds else tokens.surface_alt)
@@ -448,10 +479,16 @@ class DayPage(QWidget):
             # days under the timeline rather than seven empty columns.
             column.setMinimumHeight(96)
             column.setMaximumHeight(170)
-            column.setSizePolicy(QSizePolicy.Policy.Preferred,
-                                 QSizePolicy.Policy.Expanding)
+            # A week column holds a day name and a total, so it is as wide as
+            # those need and no wider: stretched across the panel the seven
+            # cards read as empty slots rather than as a week.
+            column.set_compact(100)
             self.strip_columns.append(column)
-            strip.addWidget(column, 1)
+            strip.addWidget(column)
+        # The row stops after the seventh day and the rest of the width stays
+        # empty. The stretch goes last, which in Arabic puts it on the left and
+        # keeps the week against the reading edge.
+        strip.addStretch(1)
         day_layout.addWidget(self.strip_widget, 1)
 
         root.addWidget(self.day_box, 1)
@@ -677,7 +714,8 @@ class DayPage(QWidget):
         longest = max((day_total.total_seconds for day_total in week.days), default=0)
         names = [tr(f"day.weekday_{index}") for index in range(7)]
         for column, name, day_total in zip(self.strip_columns, names, week.days):
-            column.set_day(name, day_total, longest)
+            column.set_day(name, day_total, longest,
+                           today=day_total.day == today.isoformat())
 
     def _refresh_week(self, today: date) -> None:
         self.day_box.setVisible(False)
