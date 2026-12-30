@@ -216,8 +216,8 @@ EN: dict[str, str] = {
                   "for: {rules}.",
     "sec.startup_repaired": "Windows startup was re-enabled because STRICT rules are active.",
     # ------------------------------------------------------------- side panels
-    "browser.none": "No browser connected. Open the extension options and paste the "
-                    "token (python -m app.main --show-token).",
+    "browser.none": "No browser connected yet. The extension loads from a folder "
+                    "inside the app, and the pairing token is behind the button above.",
     "browser.active": "Active: {domains}",
     "browser.connected_idle": "Connected: no tracked site in focus",
     "detector.none": "No game detectors loaded, so games count like any other app.",
@@ -232,6 +232,14 @@ EN: dict[str, str] = {
     "link.listening": "Listening on 127.0.0.1:{port}",
     "link.messages": "in {in_count} / out {out_count} messages",
     "link.rate_limited": ", {count} rate-limited",
+    "link.port_busy": "Port {port} is taken by another copy of the app that is "
+                      "still running. Close it, or let me move the link to a free port.",
+    "link.port_busy_unknown": "The link's port is taken by another copy of the app "
+                              "that is still running.",
+    "link.missing_piece": "The browser link is missing a piece in this build, so "
+                          "website rules cannot reach the browser until it is fixed. "
+                          "The next version carries it.",
+    "link.down": "The browser link is not running.",
     "audit.close_app": "Close app",
     "audit.block_website": "Block site",
     "audit.wait_session": "Wait for match",
@@ -335,7 +343,10 @@ EN: dict[str, str] = {
     "mw.panel_link": "Agent link",
     "mw.panel_detectors": "Game detectors",
     "mw.panel_timeline": "Recent enforcement",
-    "mw.panel_help": "Help",
+    "mw.panel_help": "Set up the extension",
+    "mw.link_fix_port": "Move it to a free port",
+    "mw.link_fix_retry": "Try again",
+    "mw.link_fix_failed": "Still down. The line above says why.",
     "help.title": "Add the browser extension",
     "help.intro": "Website rules are enforced by a small Chrome or Edge extension. "
                   "This is the whole job: three steps, about two minutes. Nothing "
@@ -344,8 +355,7 @@ EN: dict[str, str] = {
                   "turn on Developer mode, and press \u201cLoad unpacked\u201d.",
     "help.step2": "Select this folder \u2014 the one that contains manifest.json:",
     "help.path_note": "In a packaged install it sits inside the app folder, next to "
-                      "TimeManagerTray.exe; TimeManager.exe --show-extension-path "
-                      "prints the same path.",
+                      "TimeManagerTray.exe.",
     "help.path_missing": "manifest.json is not in this folder \u2014 this build is "
                          "missing its extension data. Reinstall the app (or run from "
                          "source) to get it back.",
@@ -359,6 +369,9 @@ EN: dict[str, str] = {
     "help.path_copied": "Folder path copied to the clipboard.",
     "help.token_copied": "Pairing token copied to the clipboard.",
     "help.open_folder": "Open the folder",
+    "help.command_toggle": "The command, if you want it",
+    "help.copy_command": "Copy command",
+    "help.command_copied": "Command copied to the clipboard.",
     "help.close": "Close",
     "help.footer": "Once it pairs, the Browser extension panel shows the browser and "
                    "the message counters. The extension\u2019s own Guide page "
@@ -419,7 +432,6 @@ EN: dict[str, str] = {
     "set.port_link_down": "The browser link is not running in this copy.",
     "set.port_bind_failed": "Port {port} could not be opened. Pick a different one.",
     "set.port_listening": "Listening on 127.0.0.1:{port}",
-    "set.port_not_listening": "Nothing is listening: {error}",
     "set.copy_pairing": "Copy pairing details",
     "set.pairing_copied": "Host, port and token copied. Paste them into the extension's settings page.",
     "set.pairing_hint": "The extension needs all three: the host, the port and the pairing token. They must match this page exactly.",
@@ -621,6 +633,10 @@ EN: dict[str, str] = {
     "update.failed": "The download did not finish",
     "update.failed_detail": "The update could not be downloaded. Check the connection and try again.",
     "update.retry": "Try again",
+    "update.later": "Later",
+    "update.whats_new": "What is new",
+    "update.whats_new_hide": "Hide what is new",
+    "update.notes_missing": "Nothing is written down for this version.",
     # ------------------------------------------------------- study sessions
     "nav.sessions": "Study sessions",
     "nav.day": "My day",
@@ -1068,8 +1084,8 @@ AR: dict[str, str] = {
     "sec.silent": "لا توجد إضافة متصفح متصلة، لذا حدود المواقع غير مُفعَّلة لـ: {rules}.",
     "sec.startup_repaired": "أُعيد تفعيل بدء التشغيل مع ويندوز لأن قواعد صارمة مُفعَّلة.",
     # ------------------------------------------------------------- side panels
-    "browser.none": "لا يوجد متصفح متصل. افتح إعدادات الإضافة والصق الرمز "
-                    "(python -m app.main --show-token).",
+    "browser.none": "مفيش متصفح متصل لسه. الإضافة بتتحمّل من مجلد جوه البرنامج، "
+                    "ورمز الاقتران ورا الزرار اللي فوق.",
     "browser.active": "النشط: {domains}",
     "browser.connected_idle": "متصل: لا موقع متتبَّع في المقدمة",
     "detector.none": "لا توجد كاشفات ألعاب محمَّلة، لذا تُحتسب الألعاب مثل أي تطبيق آخر.",
@@ -1084,6 +1100,12 @@ AR: dict[str, str] = {
     "link.listening": "يستمع على 127.0.0.1:{port}",
     "link.messages": "وارد {in_count} / صادر {out_count} رسالة",
     "link.rate_limited": "، {count} محدود المعدّل",
+    "link.port_busy": "المنفذ {port} واخده نسخة تانية من البرنامج لسه شغالة. "
+                      "اقفلها، أو سيبني أنقل الرابط لمنفذ فاضي.",
+    "link.port_busy_unknown": "منفذ الرابط واخده نسخة تانية من البرنامج لسه شغالة.",
+    "link.missing_piece": "الربط بالمتصفح ناقصه حاجة في النسخة دي، فقواعد المواقع "
+                          "مش هتوصل للمتصفح لحد ما تتصلح. النسخة الجاية بتحلها.",
+    "link.down": "الربط بالمتصفح مش شغال.",
     "audit.close_app": "إغلاق تطبيق",
     "audit.block_website": "حجب موقع",
     "audit.wait_session": "انتظار المباراة",
@@ -1184,7 +1206,10 @@ AR: dict[str, str] = {
     "mw.panel_link": "رابط الوكيل",
     "mw.panel_detectors": "كاشفات الألعاب",
     "mw.panel_timeline": "آخر عمليات التنفيذ",
-    "mw.panel_help": "مساعدة",
+    "mw.panel_help": "تثبيت الإضافة",
+    "mw.link_fix_port": "انقله لمنفذ فاضي",
+    "mw.link_fix_retry": "جرّب تاني",
+    "mw.link_fix_failed": "لسه واقف. السطر اللي فوق بيقول السبب.",
     "help.title": "تثبيت إضافة المتصفح",
     "help.intro": "قواعد المواقع ينفّذها امتداد صغير لمتصفح Chrome أو Edge. المهمة كلها "
                   "ثلاث خطوات وتستغرق دقيقتين تقريبًا. ولا شيء يغادر هذا الجهاز: "
@@ -1192,9 +1217,8 @@ AR: dict[str, str] = {
     "help.step1": "افتح ‎chrome://extensions‎ في Chrome (و‎edge://extensions‎ في Edge)، "
                   "وشغّل «وضع المطوّر» (Developer mode)، ثم اضغط «Load unpacked».",
     "help.step2": "اختر هذا المجلد، أي المجلد الذي يحتوي على ‎manifest.json‎:",
-    "help.path_note": "في التثبيت المحزوم يوجد داخل مجلد التطبيق بجوار "
-                      "TimeManagerTray.exe؛ ويطبعه الأمر "
-                      "TimeManager.exe --show-extension-path.",
+    "help.path_note": "في التثبيت المحزوم موجود جوه مجلد التطبيق، جنب "
+                      "TimeManagerTray.exe.",
     "help.path_missing": "ملف ‎manifest.json‎ غير موجود في هذا المجلد، أي أن هذه النسخة "
                          "تنقصها بيانات الإضافة. أعد تثبيت التطبيق (أو شغّله من "
                          "المصدر) لاستعادتها.",
@@ -1208,6 +1232,9 @@ AR: dict[str, str] = {
     "help.path_copied": "تم نسخ مسار المجلد إلى الحافظة.",
     "help.token_copied": "تم نسخ رمز الاقتران إلى الحافظة.",
     "help.open_folder": "فتح المجلد",
+    "help.command_toggle": "الأمر، لو محتاجه",
+    "help.copy_command": "نسخ الأمر",
+    "help.command_copied": "تم نسخ الأمر إلى الحافظة.",
     "help.close": "إغلاق",
     "help.footer": "بعد الاقتران تعرض لوحة «إضافة المتصفح» اسم المتصفح وعدّادات "
                    "الرسائل. وفي صفحة «الدليل» داخل الإضافة (الإعدادات ▸ Guide) صور "
@@ -1267,7 +1294,6 @@ AR: dict[str, str] = {
     "set.port_link_down": "الاتصال بالمتصفح مش شغال في النسخة دي.",
     "set.port_bind_failed": "البورت {port} مفتحش. اختار بورت غيره.",
     "set.port_listening": "بيسمع على 127.0.0.1:{port}",
-    "set.port_not_listening": "مفيش حاجة بتسمع: {error}",
     "set.copy_pairing": "انسخ بيانات الربط",
     "set.pairing_copied": "المضيف والبورت والرمز اتنسخوا. الصقهم في صفحة إعدادات الإضافة.",
     "set.pairing_hint": "الإضافة محتاجة التلاتة: المضيف والبورت ورمز الربط، ولازم يكونوا مطابقين للصفحة دي بالظبط.",
@@ -1465,6 +1491,10 @@ AR: dict[str, str] = {
     "update.failed": "التنزيل ما كملش",
     "update.failed_detail": "مقدرتش أنزّل التحديث. اتأكد من النت وجرّب تاني.",
     "update.retry": "جرّب تاني",
+    "update.later": "لاحقًا",
+    "update.whats_new": "إيه الجديد",
+    "update.whats_new_hide": "اقفل الجديد",
+    "update.notes_missing": "مفيش ملاحظات مكتوبة للنسخة دي.",
     # ------------------------------------------------------- study sessions
     "nav.sessions": "جلسات المذاكرة",
     "nav.day": "يومي",

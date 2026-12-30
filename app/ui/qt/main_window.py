@@ -244,6 +244,35 @@ class MainWindow(QMainWindow):
         self.update_label.setObjectName("UpdateDetail")
         self.update_label.setWordWrap(True)
         update_words.addWidget(self.update_label)
+        # «إيه الجديد»: what the release published, in the card, so the version
+        # can be judged before 78 MB come down. Hidden until he asks for it.
+        self.update_notes = QLabel("")
+        self.update_notes.setObjectName("UpdateDetail")
+        self.update_notes.setWordWrap(True)
+        self.update_notes.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.update_notes.setVisible(False)
+        update_words.addWidget(self.update_notes)
+        # Two quiet controls under the offer. «لاحقًا» is a decision about this
+        # version, so it is remembered by version and the next launch is quiet.
+        self.update_action_row = QHBoxLayout()
+        self.update_action_row.setContentsMargins(0, 2, 0, 0)
+        self.update_action_row.setSpacing(8)
+        self.update_whats_new = QPushButton(tr("update.whats_new"))
+        self.update_whats_new.setCheckable(True)
+        self.update_whats_new.toggled.connect(self._toggle_update_notes)
+        self.update_later = QPushButton(tr("update.later"))
+        self.update_later.clicked.connect(self._dismiss_update)
+        for _button in (self.update_whats_new, self.update_later):
+            _button.setObjectName("Ghost")
+            _button.setCursor(Qt.PointingHandCursor)
+            # Same tight shape as a panel's action button: the card must not
+            # grow a full-height row of its own.
+            _button.setStyleSheet(
+                "QPushButton#Ghost { padding: 2px 10px; font-size: 11.5px; }"
+            )
+            self.update_action_row.addWidget(_button)
+        self.update_action_row.addStretch(1)
+        update_words.addLayout(self.update_action_row)
         update_row.addLayout(update_words, 1)
         self.update_button = QPushButton(tr("update.download"))
         self.update_button.setObjectName("Primary")
@@ -325,6 +354,10 @@ class MainWindow(QMainWindow):
 
         self._pending_update: update.ReleaseInfo | None = None
         self._update_state = ""
+        # One line about the last repair attempt, shown in the banner row until
+        # the link comes up or the next pause banner replaces it.
+        self._link_fix_note = ""
+        self._link_fix_kind = viewmodel.LINK_OTHER
         self._update_version = ""
         self.update_offer.connect(self._show_update_offer)
         self.update_staged.connect(self._finish_update)
@@ -400,6 +433,12 @@ class MainWindow(QMainWindow):
         )
         panels.addWidget(self.browser_panel, 0, 0)
         self.link_panel = Panel(tr("mw.panel_link"))
+        # A dead link is worth one control. The usual reason on Windows is a
+        # port another copy still holds, and that the app can fix itself.
+        self.link_fix_button = self.link_panel.add_action(
+            tr("mw.link_fix_retry"), self._repair_link
+        )
+        self.link_fix_button.setVisible(False)
         panels.addWidget(self.link_panel, 0, 1)
         self.detector_panel = Panel(tr("mw.panel_detectors"))
         panels.addWidget(self.detector_panel, 1, 0)
@@ -441,7 +480,11 @@ class MainWindow(QMainWindow):
         # Settings is a page in the same stack as the rest, not a window he has
         # to close: the sidebar lands on it like any other screen.
         self.settings_page = SettingsPage(self.service)
-        self.settings_page.update_available.connect(self._show_update_offer)
+        # A check he pressed is him asking, so it re-offers even if «لاحقًا»
+        # put this version away earlier.
+        self.settings_page.update_available.connect(
+            lambda info: self._show_update_offer(info, explicit=True)
+        )
         self.settings_page.back_requested.connect(lambda: self._select_nav("dashboard"))
         # A wiped study side must show as wiped everywhere, not on the next tick.
         self.settings_page.study_cleared.connect(self._after_study_wiped)
@@ -1165,6 +1208,25 @@ class MainWindow(QMainWindow):
         self.refresh()
         self.refresh_timeline()
 
+    def _repair_link(self) -> None:
+        """Bring the browser link up without sending him into Settings.
+
+        Success is shown by the panel itself: the line turns into the port it
+        listens on and the button goes away. A failure keeps the button and adds
+        one sentence, so a press that changed nothing does not look like a press
+        that was ignored.
+        """
+        self.link_fix_button.setEnabled(False)
+        try:
+            ok, _code, _port = self.service.repair_browser_link()
+        except Exception:  # noqa: BLE001 - a repair attempt must not crash the window
+            log.warning("Could not repair the browser link.", exc_info=True)
+            ok = False
+        finally:
+            self.link_fix_button.setEnabled(True)
+        self._link_fix_note = "" if ok else tr("mw.link_fix_failed")
+        self.refresh()
+
     # ------------------------------------------------------------- updates
     def _check_for_updates(self) -> None:
         """Ask GitHub, off the UI thread, whether a newer build exists."""
@@ -1181,12 +1243,66 @@ class MainWindow(QMainWindow):
 
         threading.Thread(target=work, name="update-check", daemon=True).start()
 
-    def _show_update_offer(self, info: object) -> None:
+    def _show_update_offer(self, info: object, *, explicit: bool = False) -> None:
+        """Offer a newer build, unless he already put this one aside.
+
+        The launch and six-hourly checks come in here silently, so a dismissed
+        version must not come back on its own; the check in Settings passes
+        `explicit` and forgets the dismissal, because pressing it is him asking.
+        """
         if not isinstance(info, update.ReleaseInfo):
             return
         self._pending_update = info
+        if explicit:
+            self._forget_dismissal()
+        elif info.version and info.version == self._dismissed_version():
+            self._update_state = ""
+            self._render_update_state()
+            return
         self._update_state = "offer"
         self._render_update_state()
+
+    def _dismissed_version(self) -> str:
+        """The version he pressed «لاحقًا» on, or ""."""
+        try:
+            return str(self.service.db.get_setting("update_dismissed_version", "") or "")
+        except Exception:  # noqa: BLE001 - a broken profile must not break the card
+            return ""
+
+    def _forget_dismissal(self) -> None:
+        if not self._dismissed_version():
+            return
+        try:
+            self.service.db.set_setting("update_dismissed_version", "")
+        except Exception:  # noqa: BLE001
+            log.debug("Could not clear the dismissed update.", exc_info=True)
+
+    def _dismiss_update(self) -> None:
+        """«لاحقًا»: this build's offer goes away until a newer one appears."""
+        version = getattr(self._pending_update, "version", "")
+        if version:
+            try:
+                self.service.db.set_setting("update_dismissed_version", version)
+            except Exception:  # noqa: BLE001
+                log.debug("Could not remember the dismissed update.", exc_info=True)
+        self.update_whats_new.setChecked(False)
+        self.update_notes.setVisible(False)
+        self._update_state = ""
+        self._render_update_state()
+
+    def _notes_text(self) -> str:
+        """The release's own notes, one item per line; never a made-up summary."""
+        notes = tuple(getattr(self._pending_update, "notes", ()) or ())
+        if not notes:
+            return tr("update.notes_missing")
+        return "\n".join(f"\u2022 {line}" for line in notes)
+
+    def _toggle_update_notes(self, shown: bool) -> None:
+        self.update_notes.setText(self._notes_text())
+        self.update_notes.setVisible(shown)
+        self.update_whats_new.setText(
+            tr("update.whats_new_hide") if shown else tr("update.whats_new")
+        )
 
     @staticmethod
     def _update_size(info: object) -> str:
@@ -1253,6 +1369,14 @@ class MainWindow(QMainWindow):
             self.update_button.setEnabled(True)
         self.update_button.setToolTip(
             tr("update.restart_hint") if state == "ready" else "")
+        offer = state == "offer"
+        self.update_whats_new.setVisible(offer)
+        self.update_later.setVisible(offer)
+        if not offer:
+            # The notes belong to the offer: a download that is running or done
+            # is not the moment to re-read them.
+            self.update_whats_new.setChecked(False)
+            self.update_notes.setVisible(False)
         shown = state in ("offer", "busy", "ready", "failed")
         if shown:
             self._place_update_card()
@@ -1394,6 +1518,15 @@ class MainWindow(QMainWindow):
             tr("mw.pause_until_tomorrow", hours=MAX_PAUSE_MINUTES // 60)
         )
         self.resume_action.setText(tr("mw.resume"))
+        self.update_whats_new.setText(
+            tr("update.whats_new_hide") if self.update_whats_new.isChecked()
+            else tr("update.whats_new")
+        )
+        self.update_later.setText(tr("update.later"))
+        self.link_fix_button.setText(
+            tr("mw.link_fix_port") if self._link_fix_kind == viewmodel.LINK_BUSY
+            else tr("mw.link_fix_retry")
+        )
         self.new_rule_button.setText(tr("mw.new_rule"))
         self.import_button.setText(tr("mw.import_schedule"))
         self.guide_button.setText(tr("mw.guide"))
@@ -1451,7 +1584,7 @@ class MainWindow(QMainWindow):
             f" · v{snapshot.agent_version}"
         )
 
-        banner = viewmodel.pause_banner(snapshot)
+        banner = viewmodel.pause_banner(snapshot) or self._link_fix_note
         self.banner.setText(banner or "")
         self.banner.setVisible(bool(banner))
         self.banner_row.setVisible(bool(banner) or self._ask_again_shown)
@@ -1479,7 +1612,20 @@ class MainWindow(QMainWindow):
             self.browser_panel.add_line(line)
         self.link_panel.clear()
         for line in viewmodel.link_lines(snapshot):
-            self.link_panel.add_line(line, mono=True)
+            # The failure line is a sentence, not a socket address: mono only
+            # suits the line that carries the port.
+            self.link_panel.add_line(line, mono=bool(snapshot.ipc_running))
+        kind, _port = viewmodel.link_failure(getattr(snapshot, "ipc_last_error", ""))
+        fixable = (not snapshot.ipc_running) and kind != viewmodel.LINK_MISSING
+        self._link_fix_kind = kind
+        self.link_fix_button.setVisible(fixable)
+        if fixable:
+            self.link_fix_button.setText(
+                tr("mw.link_fix_port") if kind == viewmodel.LINK_BUSY
+                else tr("mw.link_fix_retry")
+            )
+        if snapshot.ipc_running:
+            self._link_fix_note = ""
         self.detector_panel.clear()
         for line in viewmodel.detector_lines(snapshot):
             self.detector_panel.add_line(line)

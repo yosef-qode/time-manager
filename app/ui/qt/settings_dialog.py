@@ -44,7 +44,12 @@ from app.ui.qt.language import (apply_language_for, language_choices,
 from app.ui.qt.fonts import available as fonts_available
 from app.ui.qt.widgets import (ComboBox, match_input_height,
                                plain_field)
-from app.ui.viewmodel import format_duration
+from app.ui.viewmodel import (
+    LINK_BUSY,
+    LINK_MISSING,
+    format_duration,
+    link_failure,
+)
 
 
 def _hint(text: str) -> QLabel:
@@ -903,15 +908,29 @@ class SettingsPage(QWidget):
         return None
 
     def _refresh_link_state(self) -> None:
-        """Say whether anything is listening, and on which port."""
+        """Say whether anything is listening, and on which port.
+
+        The reason a dead link gives is a Python exception or a socket error, in
+        English, and it used to be pasted into this line whole. The line says
+        what it means now; the raw text stays in the tooltip, where a support
+        question can find it and a person never has to read it.
+        """
         live = self._settled_port()
         if live:
             self.link_state.setText(tr("set.port_listening", port=live))
+            self.link_state.setToolTip("")
             return
-        self.link_state.setText(tr(
-            "set.port_not_listening",
-            error=getattr(self.service, "last_error", "") or tr("link.unavailable"),
-        ))
+        raw = getattr(self.service, "last_error", "") or ""
+        kind, port = link_failure(raw)
+        if kind == LINK_BUSY:
+            note = (tr("link.port_busy", port=port) if port
+                    else tr("link.port_busy_unknown"))
+        elif kind == LINK_MISSING:
+            note = tr("link.missing_piece")
+        else:
+            note = tr("link.down")
+        self.link_state.setText(note)
+        self.link_state.setToolTip(raw)
 
     def _copy_pairing(self) -> None:
         """Copy host, port and token as one block for the extension.

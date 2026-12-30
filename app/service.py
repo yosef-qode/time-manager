@@ -90,7 +90,7 @@ from app.database.db import (
     StudySessionDuplicate,
 )
 from app.ipc.bridge import AgentBridge
-from app.ipc.server import IpcServer, port_in_use
+from app.ipc.server import IpcServer, port_in_use, websockets_available
 from app.windows.watchdog import WatchdogResult, WatchdogScheduler
 
 log = logging.getLogger(__name__)
@@ -992,6 +992,50 @@ class AgentService:
         if self.ipc is None:
             return None
         return getattr(self.ipc, "bound_port", None)
+
+    def repair_browser_link(self) -> tuple[bool, str, int]:
+        """Bring the browser link up from the UI. (ok, what happened, port).
+
+        The realistic Windows failure is a port another copy of the app still
+        holds - an older instance that did not exit, or the same build opened
+        twice - and that one the app can fix on its own: the link moves to a
+        free port and the extension is pointed at the new number. A build that
+        is missing websockets cannot be repaired from here, so it comes back as
+        "missing" and the panel says that instead of offering a dead button.
+        """
+        live = self.ipc_listening_port()
+        if live:
+            return True, "already", int(live)
+        if self.ipc is None or self.bridge is None:
+            return False, "not_running", 0
+        available, _detail = websockets_available()
+        if not available:
+            return False, "missing", 0
+        # First the port it was configured for: the extension is already
+        # pointed there, so nothing has to be re-paired if it comes back.
+        if self.ipc.start():
+            self.last_error = ""
+            return True, "same", int(self.ipc.bound_port or 0)
+        port = self._pick_free_port()
+        if not port:
+            return False, "bind", 0
+        ok, code = self.set_ipc_port(port)
+        if not ok:
+            return False, code or "bind", 0
+        self.last_error = ""
+        return True, "moved", port
+
+    @staticmethod
+    def _pick_free_port() -> int:
+        """A port the OS says is free right now, or 0 if it cannot say."""
+        import socket
+
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                probe.bind(("127.0.0.1", 0))
+                return int(probe.getsockname()[1])
+        except OSError:
+            return 0
 
     def set_ipc_port(self, port: int) -> tuple[bool, str]:
         """Listen on `port` now, not at the next start.

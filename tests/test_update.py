@@ -191,3 +191,29 @@ def test_stage_refuses_a_path_that_escapes_the_folder(tmp_path):
     with pytest.raises(update.UpdateError):
         update.stage(archive, tmp_path / "staging")
     assert not (tmp_path / "escape.exe").exists()
+
+
+# --------------------------------------------------------------- release notes
+def _feed(**extra):
+    payload = {"version": "1.8.29", "sha256": "a" * 64,
+               "url": "https://example.invalid/x.zip", "size": 10}
+    payload.update(extra)
+    return payload
+
+
+def test_notes_come_back_one_item_per_line():
+    info = update.parse_feed(_feed(notes=["first thing", "  second thing  "]))
+    assert info.notes == ("first thing", "second thing")
+
+
+def test_notes_accept_a_string_and_strip_their_own_bullets():
+    info = update.parse_feed(_feed(notes="- first thing\n- second thing"))
+    assert info.notes == ("first thing", "second thing")
+
+
+def test_a_feed_without_notes_is_not_an_error():
+    """Every build published before now has no notes at all."""
+    assert update.parse_feed(_feed()).notes == ()
+    assert update.parse_feed(_feed(notes=None)).notes == ()
+    assert update.parse_feed(_feed(notes={"unexpected": "shape"})).notes == ()
+    assert update.parse_feed(_feed(notes=[1, "", "  "])).notes == ()

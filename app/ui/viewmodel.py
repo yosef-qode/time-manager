@@ -632,9 +632,40 @@ def detector_lines(snapshot) -> list[str]:
     return lines
 
 
+#: Why the browser link is down, as far as the panel needs to know. The raw
+#: reason is a Python exception or a Windows socket error in English, and that
+#: is not something to put in front of him: it is classified here and the panel
+#: says what it means and what it stops.
+LINK_BUSY = "busy"        # another copy of the app holds the port
+LINK_MISSING = "missing"  # this build has no websockets: nothing the UI can do
+LINK_OTHER = "other"      # anything else: worth one retry, no diagnosis
+
+_LINK_PORT = re.compile(r"port (\d{2,5})")
+
+
+def link_failure(error: object) -> tuple[str, int]:
+    """(kind, port) for the link's last error. Never the raw text."""
+    text = str(error or "")
+    match = _LINK_PORT.search(text)
+    port = int(match.group(1)) if match else 0
+    lowered = text.lower()
+    if "no module named" in lowered or "websockets unavailable" in lowered:
+        return LINK_MISSING, port
+    if ("in use" in lowered or "address already in use" in lowered
+            or "only one usage" in lowered or "held by time manager" in lowered):
+        return LINK_BUSY, port
+    return LINK_OTHER, port
+
+
 def link_lines(snapshot) -> list[str]:
     if not snapshot.ipc_running:
-        return [snapshot.ipc_last_error or tr("link.unavailable")]
+        kind, port = link_failure(getattr(snapshot, "ipc_last_error", ""))
+        if kind == LINK_BUSY:
+            return [tr("link.port_busy", port=port) if port
+                    else tr("link.port_busy_unknown")]
+        if kind == LINK_MISSING:
+            return [tr("link.missing_piece")]
+        return [tr("link.down")]
     return [
         tr("link.listening", port=snapshot.ipc_port),
         tr("link.messages", in_count=f"{snapshot.ipc_messages_in:,}",

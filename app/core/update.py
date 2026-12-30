@@ -76,6 +76,9 @@ class ReleaseInfo:
     size: int = 0
     commit: str = ""
     built: str = ""
+    #: What changed in this build, one line per item. Empty when the feed says
+    #: nothing: the card then says so instead of inventing a summary.
+    notes: tuple[str, ...] = ()
 
 
 def parse_version(text: object) -> tuple[int, int, int] | None:
@@ -95,6 +98,27 @@ def is_newer(remote: object, local: object) -> bool:
     if remote_parts is None or local_parts is None:
         return False
     return remote_parts > local_parts
+
+
+def parse_notes(value: object) -> tuple[str, ...]:
+    """The feed's `notes` as clean one-line items; anything else is nothing.
+
+    Older feeds have no `notes` at all and newer ones may change shape, so this
+    never raises: an app that refuses a feed over a cosmetic field would stop
+    updating over a cosmetic field.
+    """
+    if isinstance(value, str):
+        value = value.splitlines()
+    if not isinstance(value, (list, tuple)):
+        return ()
+    items: list[str] = []
+    for entry in value:
+        if not isinstance(entry, str):
+            continue
+        text = entry.strip().lstrip("-\u2022*\u00b7").strip()
+        if text:
+            items.append(text)
+    return tuple(items)
 
 
 def parse_feed(payload: object) -> ReleaseInfo:
@@ -120,6 +144,7 @@ def parse_feed(payload: object) -> ReleaseInfo:
         size=size,
         commit=str(payload.get("commit") or ""),
         built=str(payload.get("built") or ""),
+        notes=parse_notes(payload.get("notes")),
     )
 
 

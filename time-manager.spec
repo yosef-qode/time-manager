@@ -120,6 +120,13 @@ hiddenimports = [
     # cannot see an import inside a function, and these three were previously
     # in `excludes`, which is how a build shipped without QtPdf and died on
     # "No module named 'PySide6.QtPdf'" the first time a session opened.
+    # Imported inside a function by app/ipc/server.py, and the browser link is
+    # the only thing that needs it: the same shape of import that shipped a
+    # build without QtPdf. It is in requirements.txt and the 1.8.28 bundle does
+    # carry it (its dist-info and speedups .pyd are in the zip), so this line is
+    # insurance rather than a fix - a frozen build that cannot see a lazy import
+    # fails at the first use, not at the build.
+    "websockets",
     "PySide6.QtPdf",
     "PySide6.QtPdfWidgets",
     "PySide6.QtMultimedia",

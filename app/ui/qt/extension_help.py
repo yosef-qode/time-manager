@@ -41,6 +41,9 @@ def _wrap(text: str, object_name: str = "CardSub") -> QLabel:
 class ExtensionHelpDialog(QDialog):
     """How to load the extension in Chrome/Edge and link it to the agent."""
 
+    #: The source-checkout route to the same token, for the details toggle.
+    COMMAND = "python -m app.main --show-token"
+
     def __init__(self, service: AgentService, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.service = service
@@ -112,6 +115,30 @@ class ExtensionHelpDialog(QDialog):
         self.token_note = _wrap(tr("help.token_note", port=self.port))
         body.addWidget(self.token_note)
 
+        # The terminal route still exists - a source checkout has no packaged
+        # folder to point at, and a support question reads better with the
+        # command in it - but it is not the instruction any more: it sits behind
+        # a toggle, collapsed, and the buttons above are the way.
+        self.command_toggle = QPushButton(tr("help.command_toggle"))
+        self.command_toggle.setObjectName("Ghost")
+        self.command_toggle.setCheckable(True)
+        self.command_toggle.toggled.connect(self._toggle_command)
+        body.addWidget(self.command_toggle, 0, Qt.AlignLeft)
+        self.command_row = QWidget()
+        command_layout = QHBoxLayout(self.command_row)
+        command_layout.setContentsMargins(0, 0, 0, 0)
+        command_layout.setSpacing(6)
+        self.command_field = QLineEdit(self.COMMAND)
+        self.command_field.setReadOnly(True)
+        self.command_field.setObjectName("Mono")
+        self.copy_command = QPushButton(tr("help.copy_command"))
+        self.copy_command.setObjectName("Ghost")
+        self.copy_command.clicked.connect(self._copy_command)
+        command_layout.addWidget(self.command_field, 1)
+        command_layout.addWidget(self.copy_command, 0)
+        self.command_row.setVisible(False)
+        body.addWidget(self.command_row)
+
         # -------------------------------------------------------------- footer
         self.footer = _wrap(tr("help.footer"))
         body.addWidget(self.footer)
@@ -173,6 +200,13 @@ class ExtensionHelpDialog(QDialog):
         QApplication.clipboard().setText(str(self.folder))
         self._say(tr("help.path_copied"))
 
+    def _toggle_command(self, shown: bool) -> None:
+        self.command_row.setVisible(shown)
+
+    def _copy_command(self) -> None:
+        QApplication.clipboard().setText(self.COMMAND)
+        self._say(tr("help.command_copied"))
+
     def _copy_token(self) -> None:
         QApplication.clipboard().setText(self.service.token)
         self._say(tr("help.token_copied"))
@@ -214,4 +248,6 @@ class ExtensionHelpDialog(QDialog):
         self.copy_token.setText(tr("help.copy_token"))
         self.reveal.setText(tr("set.hide") if self.reveal.isChecked() else tr("set.show"))
         self.open_folder.setText(tr("help.open_folder"))
+        self.command_toggle.setText(tr("help.command_toggle"))
+        self.copy_command.setText(tr("help.copy_command"))
         self.close_button.setText(tr("help.close"))
