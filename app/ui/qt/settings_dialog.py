@@ -569,6 +569,31 @@ class SettingsPage(QWidget):
         self._update_checked_once = False
         self.update_checked.connect(self._show_update_result)
 
+        # -------------------------------------------------------- diagnostics
+        # Every platform call in the app returns a safe default instead of
+        # raising - right for the monitor loop, wrong for the person using it,
+        # because a call that could not answer looked exactly like one that
+        # answered "nothing". 1.8.29's idle reader was broken for months that
+        # way. This row runs the real calls and says which one failed.
+        self.health_box = QGroupBox()
+        health_form = _form(self.health_box)
+        self.health_run = QPushButton()
+        self.health_run.setObjectName("Ghost")
+        self.health_run.clicked.connect(self.run_health_checks)
+        health_row = QWidget()
+        health_line = QHBoxLayout(health_row)
+        health_line.setContentsMargins(0, 0, 0, 0)
+        health_line.addWidget(self.health_run)
+        health_line.addStretch(1)
+        health_form.addRow("", health_row)
+        self.health_intro = _hint(tr("health.intro"))
+        health_form.addRow("", self.health_intro)
+        self.health_lines = _hint("")
+        self.health_lines.setWordWrap(True)
+        health_form.addRow("", self.health_lines)
+        self._form_column.addWidget(self.health_box)
+        self._health: list = []
+
         self.message = QLabel()
         self.message.setObjectName("Hint")
         self.message.setWordWrap(True)
@@ -793,6 +818,10 @@ class SettingsPage(QWidget):
         self._refresh_books()
 
         self.updates_box.setTitle(tr("set.group_updates"))
+        self.health_box.setTitle(tr("health.title"))
+        self.health_run.setText(tr("health.run"))
+        self.health_intro.setText(tr("health.intro"))
+        self.health_lines.setText(self._health_text())
         self._check_label.setText(tr("set.update_check_label", version=__version__))
         self.update_check.setText(tr("set.update_check"))
         if not self._update_checked_once:
@@ -906,6 +935,27 @@ class SettingsPage(QWidget):
                 self.port.blockSignals(False)
             return live
         return None
+
+    def run_health_checks(self) -> None:
+        """Run the real platform checks, here, now, and report each one."""
+        from app.core import health
+
+        port = int(getattr(self.service.settings, "ipc_port", 0) or 0)
+        self._health = health.run(port=port, db=self.service.db)
+        self.health_lines.setText(self._health_text())
+
+    def _health_text(self) -> str:
+        """One line per check: working, not working, or not on this system."""
+        lines = []
+        for check in self._health:
+            name = tr(f"health.{check.key}")
+            if check.ok:
+                lines.append(tr("health.line_ok", name=name))
+            elif getattr(check, "unsupported", False):
+                lines.append(tr("health.line_na", name=name))
+            else:
+                lines.append(tr("health.line_fail", name=name))
+        return "\n".join(lines)
 
     def _refresh_link_state(self) -> None:
         """Say whether anything is listening, and on which port.

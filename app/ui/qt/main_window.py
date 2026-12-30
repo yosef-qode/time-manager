@@ -358,6 +358,10 @@ class MainWindow(QMainWindow):
         # the link comes up or the next pause banner replaces it.
         self._link_fix_note = ""
         self._link_fix_kind = viewmodel.LINK_OTHER
+        # One cheap real check a few times a minute: a platform call that
+        # cannot answer must show up in the window, not only in a debug log.
+        self._health_note = ""
+        self._health_checked_at = 0.0
         self._update_version = ""
         self.update_offer.connect(self._show_update_offer)
         self.update_staged.connect(self._finish_update)
@@ -1208,6 +1212,33 @@ class MainWindow(QMainWindow):
         self.refresh()
         self.refresh_timeline()
 
+    def _watch_platform_health(self) -> None:
+        """Re-run the idle check every 30 seconds and warn while it fails.
+
+        The idle counter is what "he left the desk" is built on, so a machine
+        where it cannot be read is a machine where a sitting counts in front of
+        an empty chair. This is the one platform call worth checking on a timer:
+        it is a single GetLastInputInfo, and the alternative is silence.
+        """
+        from app.core import health
+
+        try:
+            now = self.service.clock.mono()
+        except Exception:  # noqa: BLE001 - a clock failure is not this feature
+            return
+        if self._health_checked_at and now - self._health_checked_at < 30:
+            return
+        self._health_checked_at = now
+        try:
+            check = health.check_idle()
+        except Exception:  # noqa: BLE001 - a broken check must not break the window
+            log.debug("Platform health check failed to run.", exc_info=True)
+            return
+        if check.ok or check.unsupported:
+            self._health_note = ""
+        else:
+            self._health_note = tr("health.idle_warning")
+
     def _repair_link(self) -> None:
         """Bring the browser link up without sending him into Settings.
 
@@ -1602,7 +1633,11 @@ class MainWindow(QMainWindow):
         self.banner.setText(banner or "")
         self.banner.setVisible(bool(banner))
         self.banner_row.setVisible(bool(banner) or self._ask_again_shown)
-        self.security_banner.set_notices(viewmodel.security_notices(snapshot))
+        self._watch_platform_health()
+        notices = viewmodel.security_notices(snapshot)
+        if self._health_note:
+            notices = notices + [("warn", self._health_note)]
+        self.security_banner.set_notices(notices)
         self.pause_button.setText(
             tr("mw.paused_chip",
                duration=viewmodel.format_duration(snapshot.pause_remaining_seconds))

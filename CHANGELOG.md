@@ -7,6 +7,18 @@ One bullet per change, written the way the app talks to Q: plain, no jargon.
 Both blocks are needed; a version with only one of them still ships, and the app
 shows the language that exists.
 
+## 1.8.30
+
+### العربية
+
+- شاشة «التشخيص» في الإعدادات: بتجرب الحاجات اللي البرنامج بيعتمد عليها على الجهاز فعلًا (الإحساس بالسكون، النافذة اللي في المقدمة، منفذ المتصفح، ملفات الإضافة، الكتابة في الملف الشخصي) وتقول أنهي واحدة مش شغالة.
+- لو الإحساس بالسكون واقف، بيظهر تحذير في أول النافذة بدل ما يعدّ وانت بعيد في صمت.
+
+### English
+
+- A Diagnostics row in Settings runs the machine calls the app depends on for real (idle, foreground window, browser port, extension files, profile writes) and says which one is not working.
+- If the idle counter is dead, the window shows a warning instead of counting quietly while you are away.
+
 ## 1.8.29
 
 ### العربية

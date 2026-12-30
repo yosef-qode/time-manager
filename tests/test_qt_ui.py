@@ -2085,3 +2085,47 @@ def test_an_upcoming_session_row_says_which_day_it_is(qapp):
     assert all("·" in label for label in labels), labels
     assert len(set(labels)) == len(labels), labels
     page.close()
+
+
+def test_a_dead_idle_counter_shows_a_warning_in_the_window(window, monkeypatch):
+    """A platform call that cannot answer must be visible, not only logged.
+
+    This is the 1.8.29 bug: idle_seconds() returned None on every machine, the
+    study machine never saw anyone leave the desk, and the window said nothing.
+    """
+    from app.core import health
+    from app.i18n import tr
+
+    monkeypatch.setattr(
+        health, "check_idle",
+        lambda: health.Check("idle", health.STUDY, ok=False, detail="None"))
+    window._health_checked_at = 0.0
+    window.refresh()
+    assert any(tr("health.idle_warning") in line
+               for line in window.security_banner.notices())
+
+
+def test_a_working_idle_counter_says_nothing(window, monkeypatch):
+    from app.core import health
+
+    monkeypatch.setattr(
+        health, "check_idle",
+        lambda: health.Check("idle", health.STUDY, ok=True, detail="1.0s"))
+    window._health_note = ""
+    window._health_checked_at = 0.0
+    window.refresh()
+    assert window._health_note == ""
+
+
+def test_the_diagnostics_row_runs_the_real_checks(window):
+    """The row answers in words, one line per check, and never stays blank."""
+    from app.i18n import tr
+
+    page = window.settings_page
+    assert page.health_lines.text() == ""
+    page.run_health_checks()
+    text = page.health_lines.text()
+    for key in ("idle", "foreground", "extension", "browser", "database"):
+        name = tr(f"health.{key}")
+        assert name in text
+    assert tr("health.line_ok", name="x").split(":")[0] in text

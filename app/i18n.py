@@ -637,6 +637,21 @@ EN: dict[str, str] = {
     "update.whats_new": "What is new",
     "update.whats_new_hide": "Hide what is new",
     "update.notes_missing": "Nothing is written down for this version.",
+    "health.title": "Diagnostics",
+    "health.intro": "Runs the machine calls the app depends on, for real, and says "
+                    "which one is not working. Nothing here is a simulation.",
+    "health.run": "Run the checks",
+    "health.idle": "Noticing you left the machine",
+    "health.foreground": "Seeing which window is in front",
+    "health.extension": "Browser extension files",
+    "health.browser": "Browser link port",
+    "health.database": "Writing to the profile",
+    "health.line_ok": "{name}: working",
+    "health.line_fail": "{name}: not working",
+    "health.line_na": "{name}: not on this system",
+    "health.idle_warning": "The app cannot tell when you leave the machine, so a "
+                           "study sitting keeps counting while you are away. "
+                           "Settings, Diagnostics, runs the checks.",
     # ------------------------------------------------------- study sessions
     "nav.sessions": "Study sessions",
     "nav.day": "My day",
@@ -1495,6 +1510,20 @@ AR: dict[str, str] = {
     "update.whats_new": "إيه الجديد",
     "update.whats_new_hide": "اقفل الجديد",
     "update.notes_missing": "مفيش ملاحظات مكتوبة للنسخة دي.",
+    "health.title": "التشخيص",
+    "health.intro": "بيجرب الحاجات اللي البرنامج بيعتمد عليها على الجهاز فعلًا، ويقول "
+                    "أنهي واحدة مش شغالة. مفيش حاجة هنا محاكاة.",
+    "health.run": "افحص دلوقتي",
+    "health.idle": "الإحساس إنك سبت الجهاز",
+    "health.foreground": "معرفة أنهي نافذة في المقدمة",
+    "health.extension": "ملفات إضافة المتصفح",
+    "health.browser": "منفذ ربط المتصفح",
+    "health.database": "الكتابة في الملف الشخصي",
+    "health.line_ok": "{name}: شغال",
+    "health.line_fail": "{name}: مش شغال",
+    "health.line_na": "{name}: مش موجود على النظام ده",
+    "health.idle_warning": "البرنامج مش قادر يحس إنك سبت الجهاز، فجلسة المذاكرة هتفضل "
+                           "تعد وانت بعيد. الإعدادات ← التشخيص بيجرب الحاجات دي.",
     # ------------------------------------------------------- study sessions
     "nav.sessions": "جلسات المذاكرة",
     "nav.day": "يومي",
