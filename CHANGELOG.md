@@ -7,6 +7,16 @@ One bullet per change, written the way the app talks to Q: plain, no jargon.
 Both blocks are needed; a version with only one of them still ships, and the app
 shows the language that exists.
 
+## 1.8.31
+
+### العربية
+
+- إصلاح مهم: البرنامج كان بيقفل أول ما يفتح لأن سجل اليوم كان بيكتب بداية السطر بتوقيت ونهايته من غيره، وصفحة اليوم بتطرح الاتنين. اتصلح من الاتجاهين: الكتابة بقت متسقة، والقراءة بقت تستحمل السطور القديمة. وصفحة اليوم مبقتش تقدر تقفل النافذة لو فيها سطر مش مفهوم — بتقول إنها مش قادرة تقراه وتكمّل.
+
+### English
+
+- Startup fix: the app closed on launch because the day log wrote each row's start with a timezone and its end without one, and the day screen subtracts the two. Fixed on both sides: the writer keeps one convention, the reader accepts the rows already stored. The day screen can also no longer take the window down over a row it cannot read.
+
 ## 1.8.30
 
 ### العربية

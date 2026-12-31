@@ -659,13 +659,36 @@ class DayPage(QWidget):
             return []
 
     def refresh(self) -> None:
+        """Redraw the screen, and never take the window down with it.
+
+        This runs while the window is still being built, so anything that
+        raises here - one malformed stored row was enough - kills the app
+        before it is ever shown, with no screen to explain itself. A day that
+        cannot be summarised says so instead.
+        """
         today = date.today()
-        if self._range == "day":
-            self._refresh_day(today)
-        elif self._range == "week":
-            self._refresh_week(today)
-        else:
-            self._refresh_year(today)
+        try:
+            if self._range == "day":
+                self._refresh_day(today)
+            elif self._range == "week":
+                self._refresh_week(today)
+            else:
+                self._refresh_year(today)
+        except Exception:  # noqa: BLE001 - a broken day must not break the app
+            log.exception("Could not refresh the day screen.")
+            self._show_broken()
+
+    def _show_broken(self) -> None:
+        """Say the screen could not be built, in words, instead of dying."""
+        self.day_box.setVisible(True)
+        self.week_box.setVisible(False)
+        self.year_box.setVisible(False)
+        self.cards_widget.setVisible(False)
+        self.timeline.set_segments([])
+        self.headline.setVisible(False)
+        self.headline_caption.setVisible(False)
+        self.empty.setText(tr("day.broken"))
+        self.empty.setVisible(True)
 
     def _refresh_day(self, today: date) -> None:
         self.day_box.setVisible(True)

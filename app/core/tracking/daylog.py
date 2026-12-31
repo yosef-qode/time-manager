@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 __all__ = ["DayLog", "Sample", "DaySummary", "summarise", "is_own_app",
            "OWN_EXE_NAMES", "KIND_APP", "KIND_GAME", "KIND_SITE"]
@@ -132,7 +132,12 @@ class DayLog:
         seconds = int(round(moment - self._since))
         sample = self._current
         began = self._since_wall or self._clock.local_now()
-        ended = began.fromtimestamp(began.timestamp() + seconds)
+        # `began.fromtimestamp(...)` is the classmethod: it returns a NAIVE
+        # local datetime whatever `began` was, so every row this wrote had an
+        # aware start and a naive end. The day page subtracts the two, so one
+        # row was enough to close the app on launch (1.8.30, exit code 1).
+        # Adding the stretch keeps the same convention on both ends.
+        ended = began + timedelta(seconds=seconds)
         self._current = None
         self._since = None
         self._since_wall = None
@@ -180,6 +185,25 @@ class DaySummary:
     total_seconds: int
 
 
+def _local(value: object) -> datetime | None:
+    """A stored timestamp as a local aware datetime, or None if it is unusable.
+
+    Rows written before the day log moved to aware timestamps are naive, and a
+    stretch that was still open across that change can have a naive start and an
+    aware end in the same row. Subtracting those raises TypeError, and because
+    the day page summarises on its first refresh, that one row took the whole
+    window down before it was ever shown. Naive values are read as local wall
+    clock time, which is what they were written as.
+    """
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        return parsed.astimezone()
+    return parsed
+
+
 def summarise(rows: list[dict]) -> DaySummary:
     """Turn one day's rows into totals per kind and a line for the timeline."""
     per_kind: dict[str, dict[str, int]] = {}
@@ -194,10 +218,9 @@ def summarise(rows: list[dict]) -> DaySummary:
         total += seconds
         bucket = per_kind.setdefault(kind, {})
         bucket[name] = bucket.get(name, 0) + seconds
-        try:
-            start = datetime.fromisoformat(str(row["started_at"]))
-            end = datetime.fromisoformat(str(row["ended_at"]))
-        except (KeyError, ValueError):
+        start = _local(row.get("started_at"))
+        end = _local(row.get("ended_at"))
+        if start is None or end is None:
             continue
         day_start = start.replace(hour=0, minute=0, second=0, microsecond=0)
         left = (start - day_start).total_seconds() / 86400.0
