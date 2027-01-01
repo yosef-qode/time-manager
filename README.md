@@ -53,6 +53,33 @@ test suite, then produces `dist\TimeManager\TimeManagerTray.exe` (the
 desktop app) plus a shareable portable zip. See
 [docs/PACKAGING.md](docs/PACKAGING.md).
 
+### بناء سريع على جهازك (بدون GitHub)
+
+دوس دبل كليك على **`build.cmd`** في فولدر المشروع. بيبني نفس الـ zip اللي
+الـ release بينزّله، من غير ما يستنى GitHub Actions، ومن غير ما يلمس البرنامج
+المسطّب ولا بياناتك في `%APPDATA%\TimeManager`.
+
+**أول مرة بس:** بيدوّر على Python 3.12 أو أحدث اللي عندك (3.14 اللي في
+`C:\Python314` شغال) وبيسأل الحزم نفسها: لو كل حاجة موجودة بيدخل على البناء
+على طول من غير pip. لو ناقص حاجة بيعمل install للناقص بس، وده بياخد كام
+دقيقة (PySide6 لوحده حوالي 200 ميجا) ومحتاج نت.
+
+**بعد كده:** البناء بياخد دقيقتين لثلاثة.
+
+النتيجة:
+
+- `dist\TimeManager\TimeManagerTray.exe` — ده اللي بتشغله.
+- `dist\TimeManager-v<النسخة>-windows-portable.zip` — النسخة اللي تبعتها.
+
+رقم النسخة بيتقرأ من `app\__init__.py`، ورفعه لسه بإيدك: لو عدّلت الكود وعايز
+رقم جديد، غيّر `__version__` الأول، وإلا الـ zip هيطلع بنفس اسم النسخة القديمة
+وهيكتب فوقها.
+
+خيارات: `--test` بيشغّل الاختبارات قبل البناء (بيطوّل)، `--clean` بيبني من
+الصفر، `--venv` بيبني في بيئة منفصلة لو حزم الـ Python عندك متعارضة.
+`build.bat` لسه موجود: بيعمل نفس البناء بس بالاختبارات والـ smoke checks
+اللي الـ release بيعملها.
+
 Core-engine work also runs on Linux/macOS; Windows-only features (foreground
 window, tray, startup) are guarded and fail with a clear message elsewhere.
 `python -m app.main --simulate` plays a deterministic 40-minute demo on a fake
