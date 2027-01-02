@@ -62,7 +62,13 @@ class _Fact(QFrame):
         self.glyph: Glyph | None = None
         self.value = QLabel("")
         self.value.setObjectName("CardTitle")
-        self.value.setWordWrap(True)
+        # One line, never wrapped: a duration split across two lines in a
+        # narrow card read as a different number ("2س 34د" looked like
+        # "2س 344د" when the last letter fell to a clipped second line).
+        self.value.setWordWrap(False)
+        self.value.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.value.setSizePolicy(QSizePolicy.Policy.Preferred,
+                                 QSizePolicy.Policy.Fixed)
         self.value_row.addWidget(self.value, 1)
         outer.addLayout(self.value_row)
         self.note = QLabel("")
@@ -89,6 +95,44 @@ class _Fact(QFrame):
             self.glyph.setVisible(True)
         elif self.glyph is not None:
             self.glyph.setVisible(False)
+
+
+class _ShareBar(QWidget):
+    """A bar whose filled part is exactly the share it stands for.
+
+    It was a stylesheet gradient with a hard stop at the share, and the
+    rounded ends plus the interpolation made the filled part read longer than
+    the number beside it. Painting it leaves no room for that: the fill is
+    `round(width * share)` pixels, from the reading edge (right in Arabic).
+    """
+
+    def __init__(self, share: float, parent=None) -> None:
+        super().__init__(parent)
+        self._share = max(0.0, min(1.0, float(share)))
+        self.setFixedHeight(5)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def set_share(self, share: float) -> None:
+        self._share = max(0.0, min(1.0, float(share)))
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt's name
+        from PySide6.QtGui import QColor, QPainter
+
+        from app.ui.qt import theme as theme_module
+
+        tokens = theme_module.active()
+        painter = QPainter(self)
+        try:
+            painter.fillRect(self.rect(), QColor(tokens.surface_alt))
+            filled = int(round(self.width() * self._share))
+            if filled <= 0:
+                return
+            rtl = self.layoutDirection() == Qt.LayoutDirection.RightToLeft
+            x = self.width() - filled if rtl else 0
+            painter.fillRect(x, 0, filled, self.height(), QColor(tokens.accent))
+        finally:
+            painter.end()
 
 
 class StatsPage(QWidget):
@@ -130,6 +174,9 @@ class StatsPage(QWidget):
         for index, key in enumerate(order):
             fact = _Fact()
             fact.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+            # Wide enough for a long duration ("12س 45د") beside its heading
+            # without the heading pushing the value out of the card.
+            fact.setMinimumWidth(200)
             self.facts[key] = fact
             grid.addWidget(fact, index // 3, index % 3)
         self._body.addWidget(self.facts_widget)
@@ -218,20 +265,44 @@ class StatsPage(QWidget):
         value.setObjectName("CardSub")
         value.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         words.addWidget(name_label, 1)
+        shares = self._share_text(seconds)
+        if shares:
+            share_label = QLabel(shares)
+            share_label.setObjectName("Hint")
+            share_label.setSizePolicy(QSizePolicy.Policy.Fixed,
+                                      QSizePolicy.Policy.Preferred)
+            words.addWidget(share_label, 0)
         words.addWidget(value, 0)
         row.addLayout(words)
-        tokens = theme_module.active()
-        share = max(0.02, seconds / longest) if longest else 0.02
-        bar = QFrame()
-        bar.setFixedHeight(5)
-        bar.setStyleSheet(
-            "border-radius: 2px; background: qlineargradient("
-            f"x1:0, y1:0, x2:1, y2:0, stop:0 {tokens.accent}, "
-            f"stop:{share:.3f} {tokens.accent}, "
-            f"stop:{share:.3f} {tokens.surface_alt}, stop:1 {tokens.surface_alt});"
-        )
+        bar = _ShareBar(seconds / longest if longest else 0.0)
         row.addWidget(bar)
         layout.addWidget(line)
+
+    def _share_text(self, seconds: int) -> str:
+        """The same number against the day and against this machine's uptime.
+
+        Both are switches in Settings: a share of a 24-hour day is a fair
+        comparison, and a share of uptime is a fairer one for a machine that
+        was off all morning - but neither belongs on screen unasked.
+        """
+        parts: list[str] = []
+        db = getattr(self._service, "db", None)
+        show_day = bool(db.get_setting("stats_show_day_share", True)) if db else True
+        show_uptime = (bool(db.get_setting("stats_show_uptime_share", True))
+                       if db else True)
+        if show_day and seconds > 0:
+            parts.append(tr("stats.share_day",
+                            pct=f"{100.0 * seconds / 86400.0:.1f}"))
+        if show_uptime and seconds > 0:
+            uptime_of = getattr(self._service, "uptime_seconds", None)
+            uptime = uptime_of() if callable(uptime_of) else None
+            # Only once the machine has been up long enough for the share to
+            # mean something: a laptop booted two minutes ago would show
+            # "6427% of uptime" for an hour of yesterday's work.
+            if uptime and uptime >= 600:
+                pct = min(100.0, 100.0 * seconds / uptime)
+                parts.append(tr("stats.share_uptime", pct=f"{pct:.1f}"))
+        return " · ".join(parts)
 
     def _activity_rows(self) -> list[dict]:
         db = getattr(self._service, "db", None)
@@ -377,17 +448,8 @@ class StatsPage(QWidget):
             row.addLayout(words)
             from app.ui.qt import theme as theme_module
 
-            tokens = theme_module.active()
-            share = max(0.02, seconds / longest_subject) if longest_subject else 0.02
-            bar = QFrame()
-            bar.setFixedHeight(5)
-            bar.setStyleSheet(
-                "border-radius: 2px; background: qlineargradient("
-                f"x1:0, y1:0, x2:1, y2:0, stop:0 {tokens.accent}, "
-                f"stop:{share:.3f} {tokens.accent}, "
-                f"stop:{share:.3f} {tokens.surface_alt}, stop:1 {tokens.surface_alt});"
-            )
-            row.addWidget(bar)
+            row.addWidget(_ShareBar(seconds / longest_subject
+                                    if longest_subject else 0.0))
             self.subjects_box.addWidget(line)
         self.subjects_title.setVisible(bool(stats.subjects))
         self.study_note.setVisible(bool(stats.subjects))

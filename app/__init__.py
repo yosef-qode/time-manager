@@ -1,3 +1,3 @@
 """Time Manager desktop agent."""
 
-__version__ = "1.8.31"  # the day he is in, counted honestly
+__version__ = "1.8.32"  # the day he is in, counted honestly

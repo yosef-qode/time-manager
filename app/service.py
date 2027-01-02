@@ -987,6 +987,21 @@ class AgentService:
                 pass
         return archive
 
+    def uptime_seconds(self) -> float | None:
+        """How long this machine has been up, or None when it cannot be read.
+
+        The statistics screen offers each figure as a share of it, so it has to
+        answer "unknown" rather than a zero that would divide by nothing.
+        """
+        try:
+            import time
+
+            import psutil
+
+            return max(0.0, time.time() - float(psutil.boot_time()))
+        except Exception:  # noqa: BLE001 - a missing answer is the answer
+            return None
+
     def ipc_listening_port(self) -> int | None:
         """The port the browser link is actually on right now, or None."""
         if self.ipc is None:

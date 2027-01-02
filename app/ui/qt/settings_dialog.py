@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSpinBox,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -172,6 +173,22 @@ class SettingsPage(QWidget):
         appearance_form.addRow(self._theme_label, self.theme_combo)
         self.theme_hint = _hint(tr("set.theme_hint"))
         appearance_form.addRow("", self.theme_hint)
+        # What a bar on the statistics screen is measured against, besides the
+        # longest bar on its own list: the day, and this machine's uptime.
+        self.show_day_share = QCheckBox()
+        self.show_day_share.setChecked(
+            bool(service.db.get_setting("stats_show_day_share", True)))
+        self.show_day_share.toggled.connect(
+            lambda on: service.db.set_setting("stats_show_day_share", bool(on)))
+        self._day_share_label = QLabel()
+        appearance_form.addRow(self._day_share_label, self.show_day_share)
+        self.show_uptime_share = QCheckBox()
+        self.show_uptime_share.setChecked(
+            bool(service.db.get_setting("stats_show_uptime_share", True)))
+        self.show_uptime_share.toggled.connect(
+            lambda on: service.db.set_setting("stats_show_uptime_share", bool(on)))
+        self._uptime_share_label = QLabel()
+        appearance_form.addRow(self._uptime_share_label, self.show_uptime_share)
         self._form_column.addWidget(self.appearance_box)
 
         # ------------------------------------------------------ monitoring
@@ -594,13 +611,87 @@ class SettingsPage(QWidget):
         self._form_column.addWidget(self.health_box)
         self._health: list = []
 
+        # ---------------------------------------------------------- sections
+        # The page had grown into one column long enough that finding a setting
+        # was scrolling. It is sections now: the list on the reading edge, one
+        # section on screen, and a back button that walks back through the ones
+        # he has already been in.
+        self._sections = (
+            ("appearance", "set.section_appearance",
+             (self.language_box, self.appearance_box)),
+            ("monitoring", "set.section_monitoring",
+             (self.monitor_box, self.general_box)),
+            ("study", "set.section_study",
+             (self.cycle_box, self.books_box, self.sound_box, self.study_data_box)),
+            ("protection", "set.section_protection",
+             (self.protect_box, self.confirm_box)),
+            ("browser", "set.section_browser", (self.browser_box,)),
+            ("updates", "set.section_updates", (self.updates_box, self.health_box)),
+        )
+        self.section_stack = QStackedWidget()
+        self.section_buttons: dict[str, QPushButton] = {}
+        self._history: list[str] = []
+        self._section = ""
+
+        nav = QWidget()
+        nav.setObjectName("SectionNav")
+        nav_layout = QVBoxLayout(nav)
+        nav_layout.setContentsMargins(0, 0, 12, 0)
+        nav_layout.setSpacing(4)
+        for key, _title_key, boxes in self._sections:
+            page = QWidget()
+            page_layout = QVBoxLayout(page)
+            page_layout.setContentsMargins(0, 0, 6, 0)
+            page_layout.setSpacing(0)
+            page_scroll = QScrollArea()
+            page_scroll.setWidgetResizable(True)
+            page_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+            holder = QWidget()
+            holder_layout = QVBoxLayout(holder)
+            holder_layout.setContentsMargins(0, 0, 0, 0)
+            holder_layout.setSpacing(12)
+            for box in boxes:
+                holder_layout.addWidget(box)
+            holder_layout.addStretch(1)
+            page_scroll.setWidget(holder)
+            page_layout.addWidget(page_scroll)
+            self.section_stack.addWidget(page)
+            button = QPushButton()
+            button.setObjectName("NavItem")
+            button.setCheckable(True)
+            button.setCursor(Qt.PointingHandCursor)
+            button.clicked.connect(lambda _checked=False, k=key: self.show_section(k))
+            self.section_buttons[key] = button
+            nav_layout.addWidget(button)
+        nav_layout.addStretch(1)
+
+        self.section_back = QPushButton()
+        self.section_back.setObjectName("Ghost")
+        self.section_back.setCursor(Qt.PointingHandCursor)
+        self.section_back.clicked.connect(self.go_back_section)
+        self.section_back.setEnabled(False)
+
+        content = QWidget()
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setSpacing(8)
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.addWidget(self.section_back)
+        top.addStretch(1)
+        content_layout.addLayout(top)
+        content_layout.addWidget(self.section_stack, 1)
+
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        row.addWidget(nav, 0)
+        row.addWidget(content, 1)
+        outer.addLayout(row, 1)
+
         self.message = QLabel()
         self.message.setObjectName("Hint")
         self.message.setWordWrap(True)
-        self._form_column.addWidget(self.message)
-        self._form_column.addStretch(1)
-
-        outer.addWidget(scroll)
+        outer.addWidget(self.message)
 
         # Same height for every field here too, so the two dialogs match.
         match_input_height(
@@ -627,12 +718,39 @@ class SettingsPage(QWidget):
         language_manager().changed.connect(self._on_language_changed)
         appearance_manager().changed.connect(self._on_theme_changed)
         self.retranslate_ui()
+        self.show_section("appearance")
 
     # ------------------------------------------------------- language switch
     def _language_chosen(self) -> None:
         code = self.language_combo.currentData()
         if code and code != current_language():
             apply_language_for(self.service, code)
+
+    # ------------------------------------------------------------- sections
+    def show_section(self, key: str, *, remember: bool = True) -> None:
+        """Put one section on screen, and remember where he came from."""
+        keys = [item[0] for item in self._sections]
+        if key not in keys:
+            key = keys[0]
+        if key == self._section:
+            return
+        if remember and self._section:
+            self._history.append(self._section)
+        self._section = key
+        self.section_stack.setCurrentIndex(keys.index(key))
+        for name, button in self.section_buttons.items():
+            button.setChecked(name == key)
+        self.section_back.setEnabled(bool(self._history))
+
+    def go_back_section(self) -> None:
+        """The back arrow: the section he was in before this one."""
+        if not self._history:
+            return
+        self.show_section(self._history.pop(), remember=False)
+        self.section_back.setEnabled(bool(self._history))
+
+    def section(self) -> str:
+        return self._section
 
     def _theme_chosen(self) -> None:
         choice = self.theme_combo.currentData()
@@ -817,6 +935,11 @@ class SettingsPage(QWidget):
         self.books_none.setText(tr("set.study_books_none"))
         self._refresh_books()
 
+        self.section_back.setText(tr("set.section_back"))
+        for key, title_key, _boxes in self._sections:
+            self.section_buttons[key].setText(tr(title_key))
+        self._day_share_label.setText(tr("set.stats_day_share"))
+        self._uptime_share_label.setText(tr("set.stats_uptime_share"))
         self.updates_box.setTitle(tr("set.group_updates"))
         self.health_box.setTitle(tr("health.title"))
         self.health_run.setText(tr("health.run"))

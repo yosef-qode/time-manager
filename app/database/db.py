@@ -303,6 +303,11 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "game_log_dirs": [],
     # Drop-in detector plugins; "" = <profile>/detectors
     "detector_plugins_dir": "",
+    # --- Statistics ---------------------------------------------------------
+    # What a bar on the statistics screen is measured against, besides the
+    # longest bar on its own list. Both are switches in Settings.
+    "stats_show_day_share": True,
+    "stats_show_uptime_share": True,
     # --- Phase 4: browser extension link ------------------------------------
     "ipc_port": 17846,
     "ipc_rate_limit_count": 30,

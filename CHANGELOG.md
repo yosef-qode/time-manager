@@ -7,6 +7,22 @@ One bullet per change, written the way the app talks to Q: plain, no jargon.
 Both blocks are needed; a version with only one of them still ships, and the app
 shows the language that exists.
 
+## 1.8.32
+
+### العربية
+
+- الإحصائيات: كل رقم بقى له نسبة من اليوم (٢٤ ساعة) ونسبة من وقت تشغيل الكمبيوتر، وتقدر تقفلهم من الإعدادات ← المظهر.
+- شريط كل بند بقى بطوله الحقيقي بالظبط من غير تدرّج يخلي الطول مش مظبوط.
+- القيمة في كروت «أطول يوم» و«المتوسط في اليوم المسجل» مبتتقطعش ولا بتتقسم على سطرين، فمبقتش تبان كرقم غلط.
+- الإعدادات اتقسمت أقسام: قائمة على اليمين وزرار رجوع، ولو كنت في المذاكرة ودوست إعدادات بيفتحلك إعدادات المذاكرة على طول.
+
+### English
+
+- Statistics: every figure now carries its share of the day (24 hours) and of the computer's uptime, both switchable in Settings, Appearance.
+- Each bar is exactly its own length now, with no gradient stretching it.
+- The value in the "longest day" and "average day" cards no longer wraps or clips, so it cannot read as a different number.
+- Settings is split into sections: a list on the reading edge, a back button, and opening Settings from the study screen lands on the study section.
+
 ## 1.8.31
 
 ### العربية

@@ -358,6 +358,9 @@ class MainWindow(QMainWindow):
         # the link comes up or the next pause banner replaces it.
         self._link_fix_note = ""
         self._link_fix_kind = viewmodel.LINK_OTHER
+        #: Which screen he was on before this one, so Settings can open the
+        #: section that belongs to it.
+        self._last_page = ""
         # One cheap real check a few times a minute: a platform call that
         # cannot answer must show up in the window, not only in a debug log.
         self._health_note = ""
@@ -638,6 +641,7 @@ class MainWindow(QMainWindow):
         self.nav_reports.setChecked(page == "reports")
         self.nav_rules.setChecked(page == "rules")
         self.nav_settings.setChecked(page == "settings")
+        previous_page = getattr(self, "_last_page", "")
         if page == "day":
             # The page comes to the front first: a screen whose read fails must
             # not be a nav item that does nothing.
@@ -651,10 +655,16 @@ class MainWindow(QMainWindow):
         elif page == "reports":
             self.pages.setCurrentWidget(self.reports)
         elif page == "settings":
+            # He was reading the plan, so he is almost certainly changing
+            # something about it: Settings opens on the study section, not on
+            # the first one in the list.
+            if self._last_page in ("sessions", "day"):
+                self.settings_page.show_section("study")
             self.pages.setCurrentWidget(self.settings_page)
         else:
             self.pages.setCurrentIndex(0)
         self._place_update_card()
+        self._last_page = page
         if page == "dashboard":
             self.scroll.verticalScrollBar().setValue(0)
         elif page == "sessions":
