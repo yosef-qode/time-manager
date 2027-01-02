@@ -265,15 +265,16 @@ class StatsPage(QWidget):
         value.setObjectName("CardSub")
         value.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         words.addWidget(name_label, 1)
+        words.addWidget(value, 0)
+        row.addLayout(words)
+        # The shares get their own line: beside the name and the time they had
+        # to fight for width and got clipped on a narrow window.
         shares = self._share_text(seconds)
         if shares:
             share_label = QLabel(shares)
             share_label.setObjectName("Hint")
-            share_label.setSizePolicy(QSizePolicy.Policy.Fixed,
-                                      QSizePolicy.Policy.Preferred)
-            words.addWidget(share_label, 0)
-        words.addWidget(value, 0)
-        row.addLayout(words)
+            share_label.setWordWrap(True)
+            row.addWidget(share_label)
         bar = _ShareBar(seconds / longest if longest else 0.0)
         row.addWidget(bar)
         layout.addWidget(line)
@@ -416,6 +417,7 @@ class StatsPage(QWidget):
             item = self.categories_box.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                widget.setParent(None)
                 widget.deleteLater()
         shown = [(category, by_category[category]) for category in CATEGORIES
                  if by_category.get(category)]
@@ -430,6 +432,7 @@ class StatsPage(QWidget):
             item = self.subjects_box.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                widget.setParent(None)
                 widget.deleteLater()
         longest_subject = max((seconds for _, seconds in stats.subjects), default=0)
         for subject, seconds in stats.subjects:

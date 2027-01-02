@@ -780,6 +780,7 @@ class SettingsPage(QWidget):
             item = self.books_layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                widget.setParent(None)
                 widget.deleteLater()
         try:
             rows = self.service.study_books()
